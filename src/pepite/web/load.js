@@ -13,19 +13,23 @@ let booted = false, clipSig = '';
 export async function refreshList() {
   try { [s.games, s.list] = await Promise.all([s.games || api.getGames(), api.getState()]); } catch (e) { return; }
   emit('list');
-  if (!booted) { booted = true; boot(); }
+  if (!booted && s.list.sessions.length) { booted = true; boot(); }
   const sig = JSON.stringify(s.list.clips.map(c => [c.file, c.start, c.end]));
   if (sig !== clipSig) { clipSig = sig; if (s.cur && s.dur) emit('clips'); }
   // keep the open part's piece list current while it records (and notice when a split closes it)
   if (s.cur && s.info && s.info.live) refreshInfo();
 }
 
-// first list: reopen what the address says, or go straight to what is being recorded
 function boot() {
-  const h = hash.read();
-  if (h && s.list.sessions.some(x => x.name === h.name)) return openPart(h.name, h.part, { restore: h.restore });
-  const x = s.list.live && s.list.sessions.find(x => x.name === s.list.live), p = x && x.parts.find(p => p.live);
-  if (p) openPart(x.name, p.part, { focusName: true });
+  const h = hash.read(), { sessions, live } = s.list;
+  if (h && sessions.some(x => x.name === h.name)) return openPart(h.name, h.part, { restore: h.restore });
+  const recording = sessions.find(x => x.name === live)?.parts.find(p => p.live);
+  if (recording) return openPart(live, recording.part, { focusName: true });
+
+  const playable = x => x.game.id === 'wow' && x.duration > 0;
+  const recent = sessions.find(x => !x.kept && playable(x)) || sessions.find(playable);
+  if (recent) openPart(recent.name, recent.parts.findLast(p => p.duration > 0).part);
+  else message('Choose a session to start clipping.');
 }
 
 export async function openPart(name, part, opt = {}) {

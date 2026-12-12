@@ -18,17 +18,20 @@
       <div id="clips"></div>
     </div>
     <div class="sideview" id="viewMoments" hidden>
-      <button class="back" id="back" type="button">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
-        All sessions
-      </button>
+      <div class="sessionNav">
+        <button class="back" id="back" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+          All sessions
+        </button>
+        <span id="openGame"></span>
+      </div>
       <div class="open">
         <div class="t" id="openTitle"></div>
         <div class="m" id="openMeta"></div>
         <button class="b quiet unkeep" id="unkeep" type="button" hidden>Let it go</button>
       </div>
       <div class="chips" id="chips" role="group" aria-label="Kinds of moments to list"></div>
-      <div class="mhint">N next · Shift+N previous · click one to play it</div>
+      <div class="mhint" id="momentHint">Click to play · N next · Shift+N previous</div>
       <div class="moments" id="moments"></div>
     </div>
     <div class="livebar" id="splitbox" hidden>
@@ -40,10 +43,15 @@
   <main>
     <div class="stage">
       <video id="v" preload="auto"></video>
-      <div class="msg" id="msg">Pick a session on the left.</div>
+      <div class="msg" id="msg" hidden></div>
+      <div class="welcome" id="welcome" hidden>
+        <h1>Clip your WoW sessions</h1>
+        <p>Start World of Warcraft to record your first session. Type <kbd>/combatlog</kbd> in game to mark kills, interrupts and boss fights.</p>
+        <p>Press <kbd>Alt+F12</kbd> to tag a play or <kbd>Alt+F10</kbd> to clip the last 30 seconds.</p>
+      </div>
       <div class="cap" id="cap"></div>
     </div>
-    <div class="bar">
+    <div class="bar" id="editor" hidden>
       <div class="tracks">
         <div class="ruler" id="ruler"></div>
         <div class="strip" id="strip">
@@ -70,28 +78,39 @@
           </div>
         </div>
       </div>
-      <div class="row">
-        <button class="b" id="play" type="button"><span id="playLabel">Play</span> <kbd>Space</kbd></button>
-        <span class="time" id="time"><b id="timeNow">–</b><span id="timeEl"></span></span>
-        <button class="b" id="setIn" type="button">Start here <kbd>I</kbd></button>
-        <button class="b" id="setOut" type="button">End here <kbd>O</kbd></button>
-        <button class="b" id="last30" type="button">30 s to here <kbd>B</kbd></button>
-        <button class="b" id="playSel" type="button">Play clip <kbd>P</kbd></button>
-        <button class="b" id="clipTag" type="button" hidden>Clip next tag <kbd>T</kbd></button>
-        <span class="rgroup">
+      <div class="row controls">
+        <div class="cgroup">
+          <button class="b" id="play" type="button"><span id="playLabel">Play</span> <kbd>Space</kbd></button>
+          <span class="time" id="time"><b id="timeNow">–</b><span id="timeEl"></span></span>
+        </div>
+        <div class="cgroup ctrim">
+          <button class="b" id="setIn" type="button">Set start <kbd>I</kbd></button>
+          <button class="b" id="setOut" type="button">Set end <kbd>O</kbd></button>
+          <button class="b" id="last30" type="button" title="Select the 30 seconds before the playhead">Last 30 s <kbd>B</kbd></button>
+          <button class="b" id="playSel" type="button">Preview clip <kbd>P</kbd></button>
+          <button class="b" id="clipTag" type="button" hidden>Clip next tag <kbd>T</kbd></button>
+        </div>
+        <div class="cgroup cview">
           <span class="zoomtext" id="zoomhint"></span>
           <button class="b" id="zoom" type="button">Zoom in <kbd>Z</kbd></button>
           <button class="b" id="showAll" type="button" hidden>Show all <kbd>Shift+Z</kbd></button>
           <button class="b" id="now" type="button" hidden>Jump to now <kbd>R</kbd></button>
           <button class="b quiet" id="helpBtn" type="button" aria-expanded="false" aria-controls="help">Shortcuts <kbd>?</kbd></button>
-        </span>
+        </div>
       </div>
-      <div class="row">
-        <span class="range" id="range"></span>
-        <input type="text" id="label" aria-label="Clip name" placeholder="name (short, for the file)">
-        <input type="text" id="note" aria-label="What happens in the clip" placeholder="what happens / the joke (optional)">
-        <button class="b" id="keep" type="button"><span id="keepLabel">Keep</span> <kbd>K</kbd></button>
-        <button class="b go" id="export" type="button"><span id="exportLabel">Export clip</span> <kbd>Enter</kbd></button>
+      <div class="row exportbar">
+        <div class="selinfo">
+          <span class="range" id="range"></span>
+          <button class="b quiet" id="clearSel" type="button" hidden>Clear <kbd>Esc</kbd></button>
+        </div>
+        <div class="fields">
+          <label class="field"><span>Clip name</span><input type="text" id="label" aria-label="Clip name" placeholder="Optional"></label>
+          <label class="field grow"><span>Note</span><input type="text" id="note" aria-label="Note (what happens in the clip)" placeholder="Optional"></label>
+        </div>
+        <div class="saveacts">
+          <button class="b" id="keep" type="button" title="Protect this part of the recording from automatic deletion"><span id="keepLabel">Keep</span> <kbd>K</kbd></button>
+          <button class="b go" id="export" type="button"><span id="exportLabel">Export clip</span> <kbd>Enter</kbd></button>
+        </div>
       </div>
     </div>
   </main>
@@ -104,6 +123,7 @@
       <dl>
         <dt><kbd>N</kbd></dt><dd>next moment of the kinds picked in the list (<kbd>Shift</kbd>: previous)</dd>
         <dt>Click</dt><dd>a row in the list or a mark in the moments lane: jump there and play</dd>
+        <dt>Clip</dt><dd>select up to 20 seconds before a moment and 4 after it</dd>
         <dt>Click</dt><dd>a span in a lane: zoom to it</dd>
       </dl>
       <h3>Play</h3>
@@ -112,7 +132,7 @@
         <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>1 s</dd>
         <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd>10 s (<kbd>Shift</kbd>: 1 min)</dd>
         <dt><kbd>,</kbd> <kbd>;</kbd></dt><dd>one frame back, one frame on (<kbd>.</kbd> also steps on)</dd>
-        <dt><kbd>R</kbd></dt><dd id="nowHelp">jump to now, while a game is recording</dd>
+        <dt><kbd>R</kbd></dt><dd id="nowHelp">jump to now, while World of Warcraft is recording</dd>
       </dl>
       <h3>Zoom</h3>
       <dl>
@@ -128,7 +148,7 @@
         <dt><kbd>B</kbd></dt><dd>the 30 s before the playhead</dd>
         <dt>Drag</dt><dd>the gold grips to adjust</dd>
         <dt><kbd>P</kbd></dt><dd>play the clip</dd>
-        <dt><kbd>T</kbd></dt><dd>select the 30 s before the next tag</dd>
+        <dt><kbd>T</kbd></dt><dd>select up to 30 seconds before the next tag and 2 after it</dd>
         <dt><kbd>Esc</kbd></dt><dd>clear the clip (<kbd>Ctrl</kbd>+<kbd>Z</kbd> brings it back)</dd>
         <dt><kbd>K</kbd></dt><dd>keep the selected range so rotation never deletes it ("Let it go" in its open view undoes this)</dd>
         <dt><kbd>Enter</kbd></dt><dd>go to the name field; <kbd>Enter</kbd> there saves the clip</dd>
@@ -138,6 +158,7 @@
         <dt><kbd>Alt+F10</kbd></dt><dd>open Pépite on the last 30 s</dd>
         <dt><kbd>Alt+F12</kbd></dt><dd>tag a play, right after it</dd>
         <dt><kbd>Alt+F11</kbd></dt><dd>start a new part of the session</dd>
+        <dt><kbd>/combatlog</kbd></dt><dd>enable automatic WoW combat marks</dd>
       </dl>
     </div>
   </div>

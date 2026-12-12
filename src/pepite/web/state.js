@@ -32,6 +32,7 @@ export const s = {
   tl: null,                    // /api/timeline for it: the game's lanes in order (a heat lane also gets busy and norm)
   events: [],                  // its moments and your tags, by time: { t, kind, text?, multi? }
   shown: [],                   // the events it lists; N walks these
+  cue: null,
   side: 'sessions',            // what the sidebar shows: 'sessions' or 'moments'
   exporting: '',               // what the export is doing, while there is one
   keeping: '',                 // what keeping a range is doing, while there is one
