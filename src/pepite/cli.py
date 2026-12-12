@@ -13,7 +13,7 @@ from .config import Config
 
 USAGE = """usage: pepite <command>
   autostart   start the recorder and Pépite in the background (only on $PEPITE_HOST, if set)
-  open        start both if they aren't running, then open Pépite (Alt+F10)
+  open        start both if they aren't running, then open Clipper (Alt+F10)
   tag         tag this moment of the live session, right after a play worth clipping (Alt+F12)
   split       start a new part of the live session; no gap, it is only a mark (Alt+F11)
   retag       add the game's moments to clips that were exported without them
@@ -80,7 +80,7 @@ def main() -> None:
                 ensure(cfg)
         case ["open"]:
             ensure(cfg)
-            subprocess.run(["xdg-open", f"http://127.0.0.1:{cfg.port}"])
+            subprocess.run(["xdg-open", f"http://127.0.0.1:{cfg.port}/#quick"])
         case ["tag"]:
             hotkey(cfg, "/api/tag", lambda r: f"Tagged ({r['count']} this session)", "bookmark-new", 1500)
         case ["split"]:

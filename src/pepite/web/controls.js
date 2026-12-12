@@ -37,7 +37,6 @@ function draw() {
 on('*', draw);
 on('list part', () => {
   $('editor').hidden = !s.cur;
-  $('welcome').hidden = !!s.cur || !!s.list.sessions.length;
 });
 
 $('play').onclick = togglePlay;
@@ -73,6 +72,7 @@ $('helpBtn').onclick = () => toggleHelp();
 document.addEventListener('pointerdown', e => { if (!$('help').hidden && !e.target.closest('#help, #helpBtn')) toggleHelp(false); });
 
 document.addEventListener('keydown', e => {
+  if (s.route.page !== 'clipper') return;
   const el = e.target, k = (e.key || '').toLowerCase();
   if (el.tagName === 'INPUT') {  // typing: Enter saves the clip, Esc gives the keys back
     if (e.key === 'Enter') { e.preventDefault(); act.exportClip(); }
