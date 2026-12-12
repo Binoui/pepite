@@ -86,14 +86,17 @@ function overlay() {
   $('head').style.left = toPct(ct) + '%';
   $('head').hidden = !s.dur || ct < view.a || ct > view.b;
   const inView = has && sel.b > view.a && sel.a < view.b;  // a clip elsewhere must not dim the whole strip
-  for (const id of ['sel', 'hIn', 'hOut']) $(id).hidden = !has;
+  $('sel').hidden = !has;
+  $('hIn').hidden = !inView || sel.a < view.a;
+  $('hOut').hidden = !inView || sel.b > view.b;
   $('dimL').hidden = $('dimR').hidden = !inView;
   if (has) {
     const a = toPct(sel.a), b = toPct(sel.b);
     Object.assign($('sel').style, { left: a + '%', width: Math.max(0, b - a) + '%' });
     Object.assign($('dimL').style, { left: '0', width: Math.max(0, Math.min(100, a)) + '%' });
     Object.assign($('dimR').style, { left: Math.min(100, Math.max(0, b)) + '%', right: '0' });
-    $('hIn').style.left = a + '%'; $('hOut').style.left = b + '%';
+    $('hIn').style.setProperty('--at', a + '%');
+    $('hOut').style.setProperty('--at', b + '%');
   }
   $('startmark').hidden = !lone || sel.a < view.a || sel.a > view.b;
   if (lone) $('startmark').style.left = toPct(sel.a) + '%';
