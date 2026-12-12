@@ -33,3 +33,6 @@ export const startDate = name => {
 };
 export const day = d => d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 export const clock = d => d.toTimeString().slice(0, 5);
+
+export const clipTitle = file => file.replace(/^\d{4}-\d{2}-\d{2}_/, '').replace(/-1\.mp4$|\.mp4$/, '').replaceAll('-', ' ');
+export const poster = file => '/poster/' + encodeURIComponent(file) + '.jpg';

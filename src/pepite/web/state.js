@@ -12,7 +12,6 @@
 //   time      the playhead moved, or play/pause
 //   timeline  the game's lanes and moments arrived
 //   kinds     the kinds of moments picked for the list
-//   side      what the sidebar shows
 //   busy      an export started or ended
 //   goto      a moment was jumped to
 //   resize    the window changed size
@@ -20,7 +19,7 @@
 import { fmtShort, pad } from './format.js';
 
 export const s = {
-  list: { sessions: [], clips: [], live: '' },  // /api/state
+  list: { sessions: [], clips: [], projects: [], live: '' },
   games: null,                 // /api/games, once: every game's title and tables, by id
   game: null,                  // the open part's game, as events.js tablesOf makes it ready to draw from
   cur: null,                   // the open part: { name, part }
@@ -33,7 +32,8 @@ export const s = {
   events: [],                  // its moments and your tags, by time: { t, kind, text?, multi? }
   shown: [],                   // the events it lists; N walks these
   cue: null,
-  side: 'sessions',            // what the sidebar shows: 'sessions' or 'moments'
+  route: { page: 'library' },
+  lastSaved: null,
   exporting: '',               // what the export is doing, while there is one
   keeping: '',                 // what keeping a range is doing, while there is one
 };
@@ -47,7 +47,6 @@ export function emit(...topics) {
   for (const [want, fn] of subs) if (!want || want.some(t => topics.includes(t))) fn();
 }
 
-export const isCur = (name, part) => !!s.cur && s.cur.name === name && s.cur.part === part;
 export const span = () => Math.max(0.001, s.view.b - s.view.a);
 export const toPct = t => (t - s.view.a) / span() * 100;
 export const isZoomed = () => !!s.dur && (s.view.a > 0.01 || s.view.b < s.dur - 0.5);

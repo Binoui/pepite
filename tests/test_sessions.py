@@ -213,6 +213,7 @@ def test_the_page_and_player_are_served(desk):
     assert desk.get("/hls.min.js").status == 200
     assert desk.get("/main.js").headers["Content-Type"] == "text/javascript"
     assert desk.get("/style.css").headers["Content-Type"] == "text/css"
+    assert b"/workspace.css" in page.body and desk.get("/workspace.css").headers["Content-Type"] == "text/css"
     assert desk.get("/server.py").status == 404
 
 
@@ -275,3 +276,15 @@ def test_disk_room_before_each_session_is_deleted(desk):
     room = {s["name"]: s["room"] for s in state["sessions"]}
     # the oldest goes when the folder is full; the next one only after the oldest's space is used too
     assert room == {old.name: 250_000 - used, new.name: 250_000 - used + folder_size(old)}
+
+
+def test_desktop_shortcut_opens_quick_clipper(monkeypatch):
+    from pepite import cli
+
+    opened = []
+    monkeypatch.setenv("PEPITE_PORT", "23456")
+    monkeypatch.setattr(cli, "ensure", lambda cfg: None)
+    monkeypatch.setattr(cli.sys, "argv", ["pepite", "open"])
+    monkeypatch.setattr(cli.subprocess, "run", opened.append)
+    cli.main()
+    assert opened == [["xdg-open", "http://127.0.0.1:23456/#quick"]]
