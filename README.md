@@ -1,7 +1,8 @@
 # Pépite
 
 Pépite records World of Warcraft in the background on Linux (Hyprland).
-Pick a kill, an interrupt, or a boss fight in your combat log and export the play as an MP4.
+Find a play in a recording, save a clip, and use one or more clips in a Studio project.
+You can clip, watch, and organize videos without an AI account.
 
 - While a supported game runs, `gpu-screen-recorder` records the screen and the game's sound into 6 s HLS pieces.
   Nothing to start or stop; a crash loses at most the last few seconds.
@@ -49,7 +50,9 @@ if you want the timeline lanes.
 
 ## Clip a WoW moment
 
-Pépite opens the live recording or your latest WoW session. Use **All sessions** to open another recording.
+Open the [Library](http://127.0.0.1:8765/) to browse sessions, clips, and projects.
+Choose a session to open Clipper. **Alt+F10** and **Quick clip** select the last 30 seconds
+of the live recording or the most recent available session.
 
 1. Click a moment to watch it. You can browse other moments without changing your cut.
 2. Click **Clip** beside a moment to select up to 20 seconds before it and 4 seconds after it.
@@ -59,6 +62,37 @@ Pépite opens the live recording or your latest WoW session. Use **All sessions*
 
 Without a combat log, use **I** and **O** to set the start and end. Press **B** for the last 30 seconds
 before the playhead. Press **Ctrl+Z** to undo a cut.
+
+## Make an edit in Studio
+
+1. In Library, select one or more clips. Use the play button to watch a clip in a new tab.
+2. Choose **Open in Studio**. You can also open Studio after an export in Clipper.
+3. Name the project and choose a vertical Short, a highlight, or a montage.
+   Use the arrows to change the order. The player shows one source or finished version at a time.
+4. Describe what you want the viewer to notice. Studio saves your draft as you type.
+5. Choose **Review prompt**. Check the instructions, local paths, clip notes, and game events.
+6. Choose **Copy prompt** and paste it into an editing agent that can access those files.
+   The agent needs its own video tools and access to the output directory.
+7. Reopen the project from Library. Select a finished MP4 under **Versions** to watch it.
+   To request a revision, change the brief and review a new prompt.
+
+Pépite stores drafts, handoff history, and renders under `studio/<project-id>/` in the inbox.
+The agent must place its finished MP4 in the project's `renders/` directory.
+Studio picks up new files on the next refresh. You can also put an MP4 there yourself.
+Projects refer to the original clips by filename. Removing a recording leaves exported clips intact.
+If you move a clip, put it back or add a replacement and remove the missing source.
+
+### Send a brief to T3 Code
+
+Install the `t3` command and set up an editing project in T3 Code on the same machine.
+Set `PEPITE_T3_PROJECT` to that project's absolute path or ID before starting Pépite.
+If the page service is already running, restart just that service to read the setting.
+Choose **Review prompt**, then **Send to T3**. Follow the conversation and approve any tool requests in T3.
+Later requests for that edit go to the same thread while the target stays the same.
+
+Your agent runs with its own permissions. It can read local media and send content to its provider.
+Review the prompt before you send it. Provider charges may apply.
+Pépite does not need your API key.
 
 <details>
 <summary>Experimental Counter-Strike 2 support</summary>
@@ -96,7 +130,8 @@ variable is passed on to both background services.
 | Variable | Default | What |
 | --- | --- | --- |
 | `PEPITE_DIR` | `/mnt/storage/wow-sessions` | where sessions are recorded, **set this** |
-| `PEPITE_INBOX` | `~/Videos/pepite` | where exported clips go |
+| `PEPITE_INBOX` | `~/Videos/pepite` | where exported clips and projects go |
+| `PEPITE_T3_PROJECT` | unset | optional T3 Code project path or ID for direct handoff |
 | `PEPITE_WOW` | a Steam/Proton prefix path | your WoW install folder, for the combat logs (**set this**) |
 | `PEPITE_CAP_GB` | `120` | delete the oldest sessions past this size |
 | `PEPITE_PROC` | `Wow.exe` | WoW process name that starts a recording |
@@ -135,6 +170,8 @@ src/pepite/
   recorder.py       starts and stops gpu-screen-recorder with the game
   timeline.py       the game's events lined up with a recording
   export.py         cutting a clip (ffmpeg stream copy, no re-encode) and its .json
+  studio.py         project files and version discovery
+  handoff.py        edit prompts, request history, and optional T3 handoff
   desk.py           what the page can ask for, as plain data
   server.py         HTTP around desk.py: one line per route
   ffmpeg.py         duration, one frame, a cut
@@ -154,7 +191,7 @@ tests/
 Rules that keep it small:
 
 - No runtime dependencies and no build step: the server is the standard library, the page is plain modules.
-- The API and the page only speak part seconds. Every conversion goes through `clock.py`.
+- The Clipper API and timeline use part seconds. Inbox events use clip seconds. Every conversion goes through `clock.py`.
 - A page module never calls another one to redraw. It changes `state.js` and says what changed.
 - Only `store.py` knows the session layout. It reads the session's `game` file and uses `wow` for older
   sessions without one. `config.py` holds the game environment defaults.
