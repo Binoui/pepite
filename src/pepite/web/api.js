@@ -20,3 +20,7 @@ export const keepRange = range => call('/api/keep', range);  // { name, part, st
 export const unkeepSession = name => call('/api/unkeep', { name });
 export const tagNow = () => call('/api/tag', {});
 export const splitNow = () => call('/api/split', {});
+
+export const saveProject = draft => call('/api/project', draft);
+export const preparePrompt = project => call('/api/prompt', project);
+export const handoff = request => call('/api/handoff', request);

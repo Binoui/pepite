@@ -2,63 +2,103 @@
 // open, and its pieces and timeline again while it is still recording.
 
 import * as api from './api.js';
-import { $ } from './dom.js';
+import { leaveStudio } from './studio.js';
+import { $, toast } from './dom.js';
 import { tablesOf } from './events.js';
 import * as hash from './hash.js';
 import { load, message, unload } from './player.js';
-import { s, emit, isCur, setDur } from './state.js';
+import { s, emit, setDur } from './state.js';
 
-let booted = false, clipSig = '';
+let booted = false, clipSig = '', request = 0;
 
 export async function refreshList() {
-  try { [s.games, s.list] = await Promise.all([s.games || api.getGames(), api.getState()]); } catch (e) { return; }
+  const turn = ++request;
+  try {
+    const [games, list] = await Promise.all([s.games || api.getGames(), api.getState()]);
+    if (turn !== request) return;
+    Object.assign(s, { games, list });
+  } catch (e) { if (!booted) toast(e.message, true); return; }
+  if (!booted) {
+    booted = true;
+    window.addEventListener('hashchange', navigate);
+    navigate();
+  }
   emit('list');
-  if (!booted && s.list.sessions.length) { booted = true; boot(); }
   const sig = JSON.stringify(s.list.clips.map(c => [c.file, c.start, c.end]));
   if (sig !== clipSig) { clipSig = sig; if (s.cur && s.dur) emit('clips'); }
-  // keep the open part's piece list current while it records (and notice when a split closes it)
-  if (s.cur && s.info && s.info.live) refreshInfo();
+  if (s.info?.live) refreshInfo();
 }
 
-function boot() {
-  const h = hash.read(), { sessions, live } = s.list;
-  if (h && sessions.some(x => x.name === h.name)) return openPart(h.name, h.part, { restore: h.restore });
-  const recording = sessions.find(x => x.name === live)?.parts.find(p => p.live);
-  if (recording) return openPart(live, recording.part, { focusName: true });
-
-  const playable = x => x.game.id === 'wow' && x.duration > 0;
-  const recent = sessions.find(x => !x.kept && playable(x)) || sessions.find(playable);
-  if (recent) openPart(recent.name, recent.parts.findLast(p => p.duration > 0).part);
-  else message('Choose a session to start clipping.');
+async function navigate() {
+  const hashBeforeSave = location.hash;
+  if (s.route.page === 'studio' && !await leaveStudio()) {
+    history.replaceState(null, '', '#studio=' + s.route.id);
+    return;
+  }
+  if (location.hash !== hashBeforeSave) return;
+  const { sessions, live, projects = [] } = s.list;
+  const h = hash.read(), id = new URLSearchParams(location.hash.slice(1)).get('studio');
+  if (s.cur) {
+    unload();
+    Object.assign(s, { cur: null, info: null, tl: null, dur: 0, lastSaved: null });
+    $('help').hidden = $('peek').hidden = true;
+    $('helpBtn').setAttribute('aria-expanded', 'false');
+    $('label').value = $('note').value = '';
+  }
+  const quick = location.hash === '#quick';
+  let target = h;
+  if (quick) {
+    const playable = sessions.filter(x => x.duration > 0);
+    const x = sessions.find(x => x.name === live) || playable.find(x => !x.kept) || playable[0];
+    const p = x?.parts.findLast(p => p.live || p.duration > 0);
+    if (p) target = { name: x.name, part: p.part, quick: true };
+  }
+  if (target && sessions.some(x => x.name === target.name && x.parts.some(p => p.part === target.part))) {
+    s.route = { page: 'clipper' };
+  } else if (id && projects.some(p => p.id === id)) {
+    s.route = { page: 'studio', id };
+  } else {
+    s.route = { page: 'library' };
+    if (id || target || quick) {
+      history.replaceState(null, '', location.pathname);
+      toast(id ? 'Project unavailable.' : quick ? 'No recording to clip yet.' : 'Recording unavailable.', true);
+    }
+  }
+  $('viewSessions').hidden = s.route.page !== 'library';
+  $('viewMoments').hidden = $('clipper').hidden = s.route.page !== 'clipper';
+  $('studio').hidden = s.route.page !== 'studio';
+  document.title = (s.route.page === 'library' ? 'Library' : s.route.page === 'studio' ? 'Studio' : 'Clipper') + ' · Pépite';
+  emit('route');
+  if (s.route.page === 'clipper') openPart(target);
 }
 
-export async function openPart(name, part, opt = {}) {
-  if (isCur(name, part)) { s.side = 'moments'; return emit('side'); }  // already open: only bring its moments back
-  unload(); message('Loading…');
+async function openPart({ name, part, restore, quick }) {
+  message('Loading…');
   const x = s.list.sessions.find(x => x.name === name);
-  Object.assign(s, { cur: { name, part }, game: tablesOf(x ? x.game.id : ''), side: 'moments', info: null, dur: 0,
+  const cur = { name, part };
+  Object.assign(s, { cur, game: tablesOf(x.game.id), info: null, dur: 0,
     tl: null, events: [], shown: [], sel: { a: null, b: null }, view: { a: 0, b: 0 } });
   s.selUndo.length = s.selRedo.length = 0;
-  emit('part', 'side');
+  emit('part');
   let info;
   try { info = await api.getPart(name, part); }
   catch (e) {
-    if (isCur(name, part)) { s.cur = null; s.side = 'sessions'; emit('part', 'side'); message(e.message); }
+    if (s.cur === cur) { toast(e.message, true); location.hash = ''; }
     return;
   }
-  if (!isCur(name, part)) return;
+  if (s.cur !== cur) return;
   const dur = info.duration || 0, clamp = t => Math.min(dur, Math.max(0, t));
   let view = { a: 0, b: dur }, sel = s.sel, startAt = 0;
-  if (opt.restore) {
-    const r = opt.restore;
+  if (restore) {
+    const r = restore;
     if (r.v && r.v[1] > r.v[0]) view = { a: clamp(r.v[0]), b: clamp(r.v[1]) };
     if (view.b - view.a < 5) view = { a: 0, b: dur };
     if (r.c && r.c[0] != null) sel = { a: clamp(r.c[0]), b: r.c[1] != null && r.c[1] > r.c[0] ? (info.live ? r.c[1] : clamp(r.c[1])) : null };
     startAt = clamp(r.t);
-  } else if (info.live) {
+  } else if (info.live || quick) {
     // opened while the game records, most often right after a play: the last 30 s up to now are the clip.
     // "now" can be a few seconds past what is on disk; the export waits for the recorder to catch up.
-    const now = info.t0 ? Date.now() / 1000 - info.t0 : dur, b = Math.max(dur, Math.min(now, dur + 8));
+    const now = info.live && info.t0 ? Date.now() / 1000 - info.t0 : dur, b = Math.max(dur, Math.min(now, dur + 8));
     sel = { a: Math.max(0, b - 30), b };
     view = { a: Math.max(0, dur - 120), b: dur };
     startAt = Math.max(0, Math.min(sel.a, dur - 1));
@@ -67,14 +107,14 @@ export async function openPart(name, part, opt = {}) {
   emit('part');
   loadTimeline();
   load(info.url, startAt);
-  if (opt.focusName) $('label').focus();
+  if (quick) $('label').focus();
 }
 
 export async function refreshInfo() {
   const want = s.cur;
   try {
     const info = await api.getPart(want.name, want.part);
-    if (!isCur(want.name, want.part)) return;
+    if (s.cur !== want) return;
     s.info = info; setDur(info.duration); emit('info');
   } catch (e) {}
   loadTimeline();
@@ -84,7 +124,7 @@ async function loadTimeline() {
   const want = s.cur;
   try {
     const tl = await api.getTimeline(want.name, want.part);
-    if (!isCur(want.name, want.part)) return;
+    if (s.cur !== want) return;
     const game = tablesOf(tl.game);
     // a heat lane's scale: 98th percentile of the busy seconds, so one huge spike doesn't flatten the rest
     const p98 = a => { const x = a.filter(x => x > 0).sort((x, y) => x - y); return x[Math.floor(x.length * .98)] || 1; };

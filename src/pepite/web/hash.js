@@ -6,8 +6,9 @@ import { s, on, isZoomed } from './state.js';
 let timer;
 function save() {
   clearTimeout(timer);
+  const current = location.hash;
   timer = setTimeout(() => {
-    if (!s.cur || !s.info) return;
+    if (s.route.page !== 'clipper' || !s.cur || !s.info || location.hash !== current) return;
     const p = new URLSearchParams({ s: s.cur.name, p: s.cur.part, t: (v.currentTime || 0).toFixed(2) });
     if (isZoomed()) p.set('v', `${s.view.a.toFixed(1)}-${s.view.b.toFixed(1)}`);
     if (s.sel.a != null) p.set('c', `${s.sel.a.toFixed(3)}-${s.sel.b != null ? s.sel.b.toFixed(3) : ''}`);
@@ -22,5 +23,5 @@ export function read() {
   if (!name) return null;
   const pair = k => (h.get(k) || '').split('-').map(x => x === '' ? null : +x);
   return { name, part: +h.get('p') || 0,
-    restore: { t: +h.get('t') || 0, v: h.get('v') ? pair('v') : null, c: h.get('c') ? pair('c') : null } };
+    restore: !h.has('t') && !h.has('v') && !h.has('c') ? null : { t: +h.get('t') || 0, v: h.get('v') ? pair('v') : null, c: h.get('c') ? pair('c') : null } };
 }

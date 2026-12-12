@@ -4,7 +4,6 @@
 //   load.js      server -> state: the session list, the open part, its timeline
 //   player.js    the video
 //   actions.js   what keys, buttons and clicks on marks do
-//   sidebar.js   sessions and clips        moments.js   the open part's moments
 //   strip.js     the filmstrip             lanes.js     the game's lanes under it
 //   overview.js  the whole part at a glance
 //   controls.js  buttons, shortcuts, help
@@ -12,7 +11,7 @@
 //   events.js    the open game's tables, and its moments' words and marks
 //   api.js, dom.js, format.js   small shared pieces
 
-import './sidebar.js';
+import './library.js';
 import './moments.js';
 import './strip.js';
 import './lanes.js';

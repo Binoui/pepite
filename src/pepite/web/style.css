@@ -90,11 +90,6 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .stage { flex: 1; min-height: 0; background: #000; display: flex; align-items: center; justify-content: center; position: relative; }
 video { max-width: 100%; max-height: 100%; display: block; cursor: pointer; }
 .msg { position: absolute; color: var(--dim); font-size: 15px; text-align: center; padding: 20px; }
-.stage:has(.welcome:not([hidden])) { background: var(--bg); }
-.welcome { position: absolute; max-width: 432px; padding: 18px; color: var(--dim); line-height: 1.6; }
-.welcome h1 { font-size: 22px; color: var(--text); margin: 0; }
-.welcome kbd { color: var(--accent); white-space: nowrap; }
-.welcome p { margin: 10px 0 0; }
 .cap { position: absolute; left: 16px; top: 14px; background: rgba(0, 0, 0, .78); padding: 5px 10px; border-radius: 6px;
   font-size: 15px; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .cap.show { opacity: 1; }
@@ -269,7 +264,6 @@ input#label { width: 148px; } input#note { flex: 1; width: 100%; }
   main { order: 1; }
   aside { order: 2; border-right: 0; border-top: 1px solid var(--line); }
   .stage { flex: none; aspect-ratio: 16 / 9; min-height: 180px; max-height: 45vh; }
-  .stage:has(.welcome:not([hidden])) { min-height: 270px; }
   .chips { grid-template-columns: repeat(3, auto); }
   .sideview, .moments { max-height: 60vh; }
   .bar { padding: 8px 12px 12px; }

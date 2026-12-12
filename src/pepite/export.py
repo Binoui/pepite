@@ -7,6 +7,9 @@ before the start mark, so the file runs a little longer than asked and the extra
 
 import json
 import re
+import stat
+import tempfile
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -15,29 +18,77 @@ from . import ffmpeg
 from .store import NotFound, Part, Session, Store
 from .timeline import Timelines
 
-CLIP = re.compile(r"^[\w.-]+\.mp4$")
+CLIP = re.compile(r"^(?!\.)[\w.-]+\.mp4$", re.ASCII)
+MAX_FILENAME = 255
+
+
+def regular_file_in(root: Path, name: str, pattern: re.Pattern[str]) -> Path | None:
+    if not isinstance(name, str) or len(name) > MAX_FILENAME or not pattern.fullmatch(name):
+        return None
+    p = root / name
+    try:
+        st = p.lstat()
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if p.resolve().parent != root.resolve():
+            return None
+    except OSError:
+        return None
+    return p
 
 
 class Inbox:
     def __init__(self, path: Path):
         self.path = path
+        self.poster_locks = [threading.Lock() for _ in range(3)]
 
     def clip(self, file: str) -> Path:
-        if not CLIP.match(file):
+        p = regular_file_in(self.path, file, CLIP)
+        if p is None:
             raise NotFound("no such clip")
-        return self.path / file
+        return p
 
     def clips(self) -> list[dict]:
         """Every clip's .json, newest first."""
-        out = []
-        for j in sorted(self.path.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        if not self.path.is_dir():
+            return []
+        root = self.path.resolve()
+        entries: list[tuple[int, Path]] = []
+        for j in self.path.glob("*.json"):
+            if j.name.startswith("."):
+                continue
             try:
-                meta = json.loads(j.read_text())
+                st = j.lstat()
+                if not stat.S_ISREG(st.st_mode) or j.resolve().parent != root:
+                    continue
+                entries.append((st.st_mtime_ns, j))
+            except OSError:
+                continue
+        out = []
+        for _, j in sorted(entries, key=lambda x: x[0], reverse=True):
+            try:
+                meta = json.loads(j.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
             file = meta.get("file") if isinstance(meta, dict) else None
-            if isinstance(file, str) and (self.path / file).is_file():
+            if isinstance(file, str) and regular_file_in(self.path, file, CLIP) is not None:
                 out.append(meta)
+        return out
+
+    def poster(self, file: str) -> Path:
+        clip = self.clip(file)
+        folder = self.path / ".posters"
+        out = folder / f"{clip.name}.jpg"
+        with self.poster_locks[hash(file) % len(self.poster_locks)]:
+            if folder.is_symlink() or out.is_symlink():
+                raise NotFound("no such poster")
+            if out.is_file() and out.stat().st_mtime_ns >= clip.stat().st_mtime_ns:
+                return out
+            folder.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                still = Path(tmp) / "still.jpg"
+                ffmpeg.still(["-i", str(clip)], still)
+                still.replace(out)
         return out
 
     def new_clip(self, day: str, label: str) -> Path:

@@ -6,7 +6,9 @@ from dataclasses import asdict
 from . import export, store
 from .config import Config
 from .games import GAMES
+from .handoff import Handoff
 from .store import Part, Session
+from .studio import Studio
 from .timeline import Timelines
 
 
@@ -21,6 +23,8 @@ class Desk:
         self.cfg = cfg
         self.store = store.Store(cfg.sessions)
         self.inbox = export.Inbox(cfg.inbox)
+        self.studio = Studio(self.inbox)
+        self.handoff = Handoff(self.studio, self.inbox, cfg.t3_project)
         self.timelines = {game_id: Timelines(game, cfg) for game_id, game in GAMES.items()}
         self.empty_timeline = Timelines()
 
@@ -54,6 +58,7 @@ class Desk:
         long = [s for s in sessions if s["duration"] > 600]
         rate = sum(s["size"] for s in long) / sum(s["duration"] for s in long) * 3600 if long else None
         return {"sessions": sessions, "clips": [self._clip(c) for c in self.inbox.clips()],
+                "projects": self.studio.projects(),
                 "inbox": str(self.inbox.path), "live": live,
                 "disk": {"used": sum(sizes.values()), "kept": sum(sizes[n] for n in kept),
                          "cap": self.cfg.cap, "rate": rate}}

@@ -6,7 +6,7 @@ import { currentMoment, evText, leadOf } from './events.js';
 import { fmtSpan } from './format.js';
 import { refreshInfo, refreshList } from './load.js';
 import { playFrom, playSpan, seek, v } from './player.js';
-import { s, clockAt, emit, hasClip, isCur, pushSel, setSel, setView, span, undoSel } from './state.js';
+import { s, clockAt, emit, hasClip, pushSel, setSel, setView, span, undoSel } from './state.js';
 
 // ---------- the clip ----------
 export function setIn() {
@@ -60,11 +60,11 @@ const busy = text => { s.exporting = text; emit('busy'); };
 const busyKeep = text => { s.keeping = text; emit('busy'); };
 async function waitForLive(want, setBusy) {
   // a live clip can end a few seconds past what is on disk: wait for the recorder to write them
-  for (let n = 0; s.info.live && s.dur < s.sel.b - 0.05 && n < 12 && isCur(want.name, want.part); n++) {
+  for (let n = 0; s.cur === want && s.info.live && s.dur < s.sel.b - 0.05 && n < 12; n++) {
     setBusy('Waiting for the recorder…');
-    await sleep(750); await refreshInfo();
+    await sleep(750); if (s.cur === want) await refreshInfo();
   }
-  if (!isCur(want.name, want.part)) throw new Error('The session changed before the clip was saved.');
+  if (s.cur !== want) throw new Error('The session changed before the clip was saved.');
   const b = Math.min(s.sel.b, s.dur), a = Math.max(0, s.sel.a - (s.sel.b - b));  // recorder still behind: same length, ending where it ends
   return [a, b];
 }
@@ -81,13 +81,15 @@ export async function exportClip() {
     busy('Saving…');
     const r = await api.exportClip({ name: want.name, part: want.part, start: a, end: b, label: $('label').value, note: $('note').value });
     toast('Saved ' + r.file);
+    if (s.cur !== want) return await refreshList();
+    s.lastSaved = r.file;
     $('note').value = '';
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     pushSel(); s.sel = { a: null, b: null };  // done: the strip now shows it as a saved clip (Ctrl+Z brings the selection back)
     emit('sel');
     await refreshList();
   } catch (e) { toast(e.message, true); }
-  busy('');
+  finally { busy(''); }
 }
 export async function keepRange() {
   if (s.exporting || s.keeping) return;
@@ -99,12 +101,13 @@ export async function keepRange() {
     busyKeep('Keeping…');
     const r = await api.keepRange({ name: want.name, part: want.part, start: a, end: b });
     toast(`Kept ${fmtSpan(r.duration)}`);
+    if (s.cur !== want) return await refreshList();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     pushSel(); s.sel = { a: null, b: null };
     emit('sel');
     await refreshList();
   } catch (e) { toast(e.message, true); }
-  busyKeep('');
+  finally { busyKeep(''); }
 }
 export async function unkeepCur() {
   const x = s.cur && s.list.sessions.find(x => x.name === s.cur.name);
