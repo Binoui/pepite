@@ -1,7 +1,6 @@
 // The sidebar's first view: sessions and their parts, exported clips, disk room, and the live bar.
 
 import { $ } from './dom.js';
-import { titles } from './events.js';
 import { clock, day, esc, fmtClip, fmtLen, plural, startDate } from './format.js';
 import { openPart } from './load.js';
 import { s, emit, isCur, on } from './state.js';
@@ -37,7 +36,7 @@ function item(cls, key, html, onclick) {
 function sessions() {
   const box = $('sessions');
   const clipsOf = (name, part) => s.list.clips.filter(c => c.session === name && (part == null || (c.part || 0) === part)).length;
-  box.innerHTML = s.list.sessions.length ? '' : `<div class="empty">Nothing yet. Sessions appear here as soon as ${esc(titles())} starts.</div>`;
+  box.innerHTML = s.list.sessions.length ? '' : '<div class="empty">No recordings yet. Sessions appear here when World of Warcraft starts.</div>';
   for (const x of s.list.sessions) {
     const at0 = startDate(x.name), title = `${day(at0)} · ${clock(at0)}`;
     if (x.parts.length <= 1) {
@@ -82,6 +81,7 @@ function openHeader() {
   const x = s.cur && s.list.sessions.find(x => x.name === s.cur.name);
   if (!x) return;
   const p = x.parts.find(p => p.part === s.cur.part) || x.parts[0] || {};
+  $('openGame').textContent = x.game.title;
   const at0 = startDate(x.name), at = new Date(at0.getTime() + (p.offset || 0) * 1000);
   $('openTitle').innerHTML = `${day(at0)} · ${x.parts.length > 1 ? `Part ${p.part + 1} · ` : ''}${clock(at)} ${p.live ? LIVE : ''}${x.kept ? KEPT : ''}`;
   $('openMeta').innerHTML = [fmtLen(p.duration), summaryText(p.summary)].filter(Boolean).join(' · ');

@@ -44,8 +44,6 @@ export function tablesOf(id) {
   return tables;
 }
 
-export const titles = () => Object.values(s.games).map(g => g.title).join(', ').replace(/, ([^,]*)$/, ' or $1');
-
 export const dot = (k, multi) =>
   `<i class="dot${multi ? ' multi' : ''}" data-shape="${k.mark ? k.mark.shape : 'circle'}" style="--c:${esc(k.dot || k.color)}"></i>`;
 

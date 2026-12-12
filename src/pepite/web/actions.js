@@ -31,18 +31,28 @@ export function undo(redo) {
 }
 export function playSel() { if (hasClip()) playSpan(s.sel.a, Math.min(s.sel.b, s.dur)); }
 
+function clipOf(e) {
+  const [before, after] = e.kind === 'tag' ? [30, 2] : [20, 4];
+  return { a: Math.max(0, e.t - before), b: Math.min(s.dur, e.t + after) };
+}
+export function clipMoment(e) {
+  if (!s.dur || s.exporting || s.keeping) return;
+  const { a, b } = clipOf(e), c = (a + b) / 2;
+  setSel(a, b);
+  setView(c - 40, c + 40);
+  v.pause();
+  seek(a, e);
+  caption(`${clockAt(e.t)} · ${evText(e)}`);
+}
+
 // select the 30 s before the next tag (the play) plus 2 s after it
 export function clipTag() {
-  const clipOf = e => ({ a: Math.max(0, e.t - 30), b: Math.min(s.dur, e.t + 2) });
   const isSel = e => { const c = clipOf(e); return hasClip() && Math.abs(c.a - s.sel.a) < 0.01 && Math.abs(c.b - s.sel.b) < 0.01; };
   const after = s.events.filter(e => e.kind === 'tag' && e.t > v.currentTime - 2 && e.t <= s.dur + 1);
-  const e = after.find(e => !isSel(e)) && (isSel(after[0]) ? after[1] : after[0]);  // pressed again: move on to the following tag
+  const e = after[after.findIndex(isSel) + 1];
   if (!e) return toast(!s.events.some(e => e.kind === 'tag') ? 'No tags here. Press Alt+F12 in game right after a play.'
     : after.length ? 'That was the last tag.' : 'No tag after this point.');
-  setSel(clipOf(e).a, clipOf(e).b);
-  const c = (s.sel.a + s.sel.b) / 2;
-  setView(c - 40, c + 40);  // the clip with some room either side, to drag its edges
-  seek(s.sel.a);
+  clipMoment(e);
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -129,7 +139,7 @@ export function gotoMoment(e) {
   caption(`${clockAt(e.t)} · ${evText(e)}`);
 }
 export function jumpMoment(dir) {
-  if (!s.shown.length) return toast(s.events.length ? 'No moment of the kinds picked in the list. Turn on more kinds there.' : `${s.game.title} logged nothing for this recording.`);
+  if (!s.shown.length) return toast(s.events.length ? 'Select more filters to see moments.' : 'No moments in this recording. Use I and O to mark a clip.');
   const now = v.currentTime, i = currentMoment(now);
   const e = i >= 0 ? s.shown[i + dir]
     : dir > 0 ? s.shown.find(e => e.t > now) : s.shown.findLast(e => e.t < now);

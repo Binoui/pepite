@@ -2,7 +2,7 @@
 
 import * as act from './actions.js';
 import { $, toast } from './dom.js';
-import { dot, tablesOf, titles } from './events.js';
+import { dot, tablesOf } from './events.js';
 import { esc, fmt, fmtClip, fmtSpan } from './format.js';
 import { seek, togglePlay, v } from './player.js';
 import { s, clockAt, hasClip, isZoomed, on, span } from './state.js';
@@ -14,11 +14,14 @@ function draw() {
   const r = $('range');
   r.classList.toggle('has', has);
   if (!dur) r.textContent = '';
-  else if (has) r.innerHTML = `Clip ${clockAt(sel.a)} → ${clockAt(sel.b)} · <b>${fmtClip(sel.b - sel.a)}</b>`;
-  else r.textContent = lone ? `Start ${clockAt(sel.a)} · now set the end (O)` : 'No clip yet · press I at the start, O at the end';
+  else if (has) r.innerHTML = `${clockAt(sel.a)} → ${clockAt(sel.b)} · <b>${fmtClip(sel.b - sel.a)}</b>`;
+  else if (lone) r.textContent = `Start ${clockAt(sel.a)} · set end (O)`;
+  else r.textContent = s.shown.length ? 'Choose Clip or set a start and end' : 'Set a start (I) and an end (O)';
+  $('clearSel').hidden = sel.a == null;
   for (const id of ['play', 'setIn', 'setOut', 'last30', 'zoom']) $(id).disabled = !dur;
   $('playSel').disabled = !has;
   const busy = !!(s.exporting || s.keeping);
+  $('clearSel').disabled = busy;
   $('export').disabled = !has || busy;
   $('exportLabel').textContent = s.exporting || 'Export clip';
   $('keep').disabled = !has || busy;
@@ -28,26 +31,29 @@ function draw() {
   $('now').hidden = !(s.info && s.info.live);
   const zoomed = isZoomed();
   const whole = s.cur && (s.list.sessions.find(x => x.name === s.cur.name) || { parts: [] }).parts.length > 1 ? 'part' : 'session';
-  $('zoomhint').textContent = !dur ? '' : zoomed ? `${fmtSpan(span())} shown` : `Whole ${whole} shown · wheel on the strip to zoom`;
+  $('zoomhint').textContent = !dur ? '' : zoomed ? `${fmtSpan(span())} shown` : `Whole ${whole} · scroll to zoom`;
   $('showAll').hidden = !zoomed;
 }
 on('*', draw);
+on('list part', () => {
+  $('editor').hidden = !s.cur;
+  $('welcome').hidden = !!s.cur || !!s.list.sessions.length;
+});
 
 $('play').onclick = togglePlay;
 $('setIn').onclick = act.setIn; $('setOut').onclick = act.setOut; $('last30').onclick = act.last30;
-$('playSel').onclick = act.playSel; $('clipTag').onclick = act.clipTag; $('keep').onclick = act.keepRange; $('export').onclick = act.exportClip;
+$('playSel').onclick = act.playSel; $('clipTag').onclick = act.clipTag; $('clearSel').onclick = act.clearSel;
+$('keep').onclick = act.keepRange; $('export').onclick = act.exportClip;
 $('unkeep').onclick = act.unkeepCur;
 $('zoom').onclick = act.zoomIn; $('showAll').onclick = act.showAll; $('now').onclick = act.jumpNow;
 $('split').onclick = act.splitNow; $('tagNow').onclick = act.tagNow;
 // a control clicked with the mouse gives the keyboard back, so Space keeps meaning play
 document.addEventListener('click', e => { const b = e.target.closest('button, a.item'); if (b && e.detail > 0) b.blur(); });
 
-// what the panel says about the games: R's line, and the legend of the open part's game, else the newest
-// session's, else the first one this version records
 let legendOf = null;
 function helpText() {
-  $('nowHelp').textContent = `jump to now, while ${titles()} is recording`;
-  const x = s.list.sessions[0], g = s.game || tablesOf(x ? x.game.id : Object.keys(s.games)[0]);
+  const g = s.game || tablesOf('wow');
+  $('nowHelp').textContent = `jump to now, while ${g.title} is recording`;
   if (g === legendOf) return;
   legendOf = g;
   const row = (d, label) => `<span>${d}${esc(label)}</span>`;

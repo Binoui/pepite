@@ -1,7 +1,7 @@
 # Pépite
 
-Steam-style background recording for World of Warcraft and Counter-Strike 2 on Linux (Hyprland), plus
-a small web page to scrub through your sessions and export trimmed clips.
+Pépite records World of Warcraft in the background on Linux (Hyprland).
+Pick a kill, an interrupt, or a boss fight in your combat log and export the play as an MP4.
 
 - While a supported game runs, `gpu-screen-recorder` records the screen and the game's sound into 6 s HLS pieces.
   Nothing to start or stop; a crash loses at most the last few seconds.
@@ -47,14 +47,29 @@ bind = ALT, F12, exec, ~/.local/bin/pepite tag
 Reload Hyprland (or log out and back in), start WoW, and turn on combat logging in game (`/combatlog`)
 if you want the timeline lanes.
 
-## Games
+## Clip a WoW moment
 
-- **World of Warcraft** reads the game's combat log for zones, bosses, groups, actions, kills, and deaths.
-- **Counter-Strike 2** collects maps, rounds, kills, deaths, and bomb events while you record.
-  Run `pepite setup cs2` once. The command prints the path to the config it installs.
-  Restart the game to load the config. If setup cannot find CS2 through Steam, set
-  `PEPITE_CS2` to the `Counter-Strike Global Offensive` folder and run setup again.
-  To use a custom `PEPITE_CS2_PORT`, set the same value for setup and the recorder.
+Pépite opens the live recording or your latest WoW session. Use **All sessions** to open another recording.
+
+1. Click a moment to watch it. You can browse other moments without changing your cut.
+2. Click **Clip** beside a moment to select up to 20 seconds before it and 4 seconds after it.
+   For a tag, Pépite selects up to 30 seconds before it and 2 seconds after it.
+3. Drag the gold handles to trim the clip. Press **P** to preview it.
+4. Choose **Export clip** to save the MP4 and a JSON file with the events in the clip.
+
+Without a combat log, use **I** and **O** to set the start and end. Press **B** for the last 30 seconds
+before the playhead. Press **Ctrl+Z** to undo a cut.
+
+<details>
+<summary>Experimental Counter-Strike 2 support</summary>
+
+Pépite can also collect CS2 maps, rounds, kills, deaths, and bomb events while you record.
+Run `pepite setup cs2` once. The command prints the path to the config it installs.
+Restart the game to load the config. If setup cannot find CS2 through Steam, set
+`PEPITE_CS2` to the `Counter-Strike Global Offensive` folder and run setup again.
+To use a custom `PEPITE_CS2_PORT`, set the same value for setup and the recorder.
+
+</details>
 
 ## Update
 

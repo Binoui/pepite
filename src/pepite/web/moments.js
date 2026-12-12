@@ -1,7 +1,7 @@
 // The sidebar's second view: the moments of the open part, the chips that pick which kinds are listed,
 // and the row the playhead is on.
 
-import { gotoMoment, zoomToSpan } from './actions.js';
+import { clipMoment, gotoMoment, zoomToSpan } from './actions.js';
 import { $ } from './dom.js';
 import { currentMoment, dot, evText } from './events.js';
 import { esc, fmtLen, plural } from './format.js';
@@ -27,6 +27,8 @@ function picks() {
 function chips() {
   const box = $('chips'), picked = picks();
   box.innerHTML = '';
+  box.hidden = !s.events.length;
+  if (box.hidden) return;
   for (const k of s.game.chips) {
     const n = s.events.filter(e => e.kind === k.id).length, b = document.createElement('button');
     b.className = 'chip'; b.type = 'button'; b.dataset.key = 'chip:' + k.id; b.disabled = !n;
@@ -49,12 +51,17 @@ const thumbs = new IntersectionObserver(es => {
 }, { root: $('moments'), rootMargin: '300px' });
 
 function nothingListed() {
+  if (!s.events.length) {
+    return `<div class="empty">${s.game.id === 'wow'
+      ? 'No combat moments here. Use I and O to mark a clip. To see combat events next time, type /combatlog in WoW.'
+      : `No moments logged for ${esc(s.game.title)}. Scrub the strip or tag plays with Alt+F12 in game.`}</div>`;
+  }
   const p = picks(), count = k => s.events.filter(e => e.kind === k.id).length;
   const other = s.game.chips.filter(k => !p.includes(k.id)).map(k => [k, count(k)]).filter(x => x[1]);
   const picked = s.game.chips.filter(k => p.includes(k.id)).map(k => k.chip.many);
   return `<div class="empty">${picked.length ? `No ${esc(picked.join(', ').replace(/, ([^,]*)$/, ' or $1'))} in this recording.` : 'No kind is picked.'} ` +
     (other.length ? `It has ${esc(other.map(([k, n]) => plural(n, k.chip.one, k.chip.many)).join(', '))}: turn them on above.`
-      : 'Scrub the strip to look around, and tag plays in game with Alt+F12 next time.') + '</div>';
+      : 'Scrub the strip or tag plays with Alt+F12 in game.') + '</div>';
 }
 
 let drawn = '', current = -2;
@@ -62,9 +69,11 @@ function list() {
   const box = $('moments'), saved = savedClips(), picked = picks();
   const isSaved = e => saved.some(b => b.a - 1 <= e.t && e.t <= b.b + 1);
   s.shown = s.events.filter(e => picked.includes(e.kind) && e.t <= s.dur + 1);
-  const sig = JSON.stringify([s.cur, !!s.tl, s.shown.map(e => [e.t, e.kind, isSaved(e)])]);
-  if (sig === drawn) return;
+  $('momentHint').hidden = !s.shown.length;
+  const sig = JSON.stringify([s.cur, s.shown.map(e => [e.t, e.kind, e.text, isSaved(e)])]);
+  if (s.shown.length && sig === drawn) return;
   drawn = sig;
+  const focused = box.contains(document.activeElement) && document.activeElement.dataset.key;
   thumbs.disconnect();
   box.innerHTML = '';
   current = -2;
@@ -84,16 +93,25 @@ function list() {
       if (place) { g.title = 'Zoom the strip to this stretch'; g.onclick = () => zoomToSpan(place); } else g.disabled = true;
       box.appendChild(g);
     }
-    const r = document.createElement('button'), k = pieceAt(e.t);
+    const wrap = document.createElement('div');
+    wrap.className = 'mitem';
+    const r = document.createElement('button'), k = pieceAt(e.t), label = evText(e, true), at = clockAt(e.t);
     r.className = 'mrow'; r.type = 'button'; r.dataset.i = i; r.dataset.key = `m:${e.kind}:${e.t}`;
     r.innerHTML = `<img alt="" src="${BLANK}"><span>` +
-      `<span class="mt">${clockAt(e.t)}</span><span class="mx">${dot(s.game.kinds.get(e.kind), e.multi)}${esc(evText(e, true))}</span>` +
+      `<span class="mt">${at}</span><span class="mx">${dot(s.game.kinds.get(e.kind), e.multi)}${esc(label)}</span>` +
       (isSaved(e) ? '<span class="ms">Already a clip</span>' : '') + '</span>';
     r.onclick = () => gotoMoment(e);
     if (k >= 0) { const im = r.firstChild; im.dataset.src = thumbUrl(k); thumbs.observe(im); }
-    box.appendChild(r);
+    const c = document.createElement('button');
+    c.className = 'b mclip'; c.type = 'button'; c.dataset.key = `clip:${e.kind}:${e.t}`;
+    c.textContent = 'Clip';
+    c.setAttribute('aria-label', `Clip ${label} at ${at}`);
+    c.onclick = () => clipMoment(e);
+    wrap.append(r, c);
+    box.appendChild(wrap);
   });
   markCurrent();
+  if (focused) box.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
 }
 
 function markCurrent(scroll) {
