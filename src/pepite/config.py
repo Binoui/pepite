@@ -31,6 +31,7 @@ class Config:
     cs2_port: int | None  # PEPITE_CS2_PORT: loopback port for CS2 Game State Integration POSTs
     cs2_proc: str | None  # PEPITE_CS2_PROC: override the CS2 process whose presence starts a recording
     home: Path      # HOME: user home for Steam discovery and the CS2 auth token
+    t3_project: str = ""
 
     @classmethod
     def from_env(cls, env=os.environ) -> "Config":
@@ -57,4 +58,5 @@ class Config:
             cs2_port=cs2_port,
             cs2_proc=get("CS2_PROC"),
             home=home,
+            t3_project=get("T3_PROJECT", "").strip(),
         )

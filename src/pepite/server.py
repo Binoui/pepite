@@ -12,11 +12,35 @@ from pathlib import Path
 
 from .desk import Desk
 from .store import NAME, NotFound
+from .studio import ConflictError
 
 WEB = Path(__file__).resolve().parent / "web"
 TYPES = {".m3u8": "application/vnd.apple.mpegurl", ".m4s": "video/iso.segment", ".mp4": "video/mp4",
          ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg"}
 DAY = "max-age=86400"
+MAX_BODY = 65536
+
+
+def local_json(fn):
+    fn.local_json = True
+    return fn
+
+
+def _check_local_json(h: "Handler") -> tuple[int, str] | None:
+    port = h.server.server_port
+    host = (h.headers.get("Host") or "").strip().lower()
+    if host not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+        return 403, "forbidden host"
+    origin = h.headers.get("Origin")
+    if origin is not None and origin.strip().lower() != f"http://{host}":
+        return 403, "forbidden origin"
+    sec_fetch = h.headers.get("Sec-Fetch-Site")
+    if sec_fetch is not None and sec_fetch.strip().lower() != "same-origin":
+        return 403, "forbidden cross-site request"
+    ctype = (h.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+    if ctype != "application/json":
+        return 415, "content-type must be application/json"
+    return None
 
 
 def page(h, q):
@@ -64,6 +88,14 @@ def clip(h, q, file):
     h.send_file(h.desk.inbox.clip(file))
 
 
+def poster(h, q, file):
+    h.send_file(h.desk.inbox.poster(file), DAY)
+
+
+def render(h, q, project_id, file):
+    h.send_file(h.desk.studio.render(project_id, file))
+
+
 def split(h, req):
     h.send_json(h.desk.split())
 
@@ -91,6 +123,21 @@ def unkeep(h, req):
     h.send_json(h.desk.unkeep(str(req.get("name", ""))))
 
 
+@local_json
+def project(h, req):
+    h.send_json(h.desk.studio.save(req))
+
+
+@local_json
+def prompt(h, req):
+    h.send_json(h.desk.handoff.prepare(req))
+
+
+@local_json
+def handoff(h, req):
+    h.send_json(h.desk.handoff.record(req))
+
+
 ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, handler in [
     ("GET", r"/", page),
     ("GET", r"/([\w.-]+\.(?:js|css))", asset),
@@ -103,11 +150,16 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("GET", rf"/s/({NAME})/(init\.mp4|seg\d+\.m4s)", piece),
     ("GET", rf"/t/({NAME}(?:\.mp4)?)/(\d+)\.jpg", thumb),
     ("GET", r"/clip/([\w.-]+\.mp4)", clip),
+    ("GET", r"/poster/([\w.-]+\.mp4)\.jpg", poster),
+    ("GET", r"/render/([0-9a-f]{32})/([\w.-]+\.mp4)", render),
     ("POST", r"/api/split", split),
     ("POST", r"/api/tag", tag),
     ("POST", r"/api/export", export),
     ("POST", r"/api/keep", keep),
     ("POST", r"/api/unkeep", unkeep),
+    ("POST", r"/api/project", project),
+    ("POST", r"/api/prompt", prompt),
+    ("POST", r"/api/handoff", handoff),
 ]]
 
 
@@ -137,8 +189,21 @@ class Handler(BaseHTTPRequestHandler):
         handler, args = self.route("POST", self.path)
         if not handler:
             return self.send_json({"error": "unknown endpoint"}, 404)
+        guarded = getattr(handler, "local_json", False)
+        if guarded and (err := _check_local_json(self)):
+            return self.send_json({"error": err[1]}, err[0])
         try:
-            handler(self, json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}"), *args)
+            length = int(self.headers.get("Content-Length", 0))
+            if length < 0 or (guarded and length > MAX_BODY):
+                return self.send_json({"error": "invalid request size"}, 413)
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                return self.send_json({"error": "expected a JSON object"}, 400)
+            handler(self, body, *args)
+        except (ValueError, KeyError) as e:
+            self.send_json({"error": str(e)}, 400)
+        except ConflictError as e:
+            self.send_json({"error": str(e)}, 409)
         except NotFound as e:
             self.send_json({"error": str(e)}, 404)
         except Exception as e:  # report every failure to the page
@@ -151,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Frame-Options", "DENY")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
@@ -178,6 +244,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", TYPES.get(p.suffix, "application/octet-stream"))
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(max(0, end - start + 1)))
+            self.send_header("X-Frame-Options", "DENY")
             if cache or p.suffix == ".html":
                 self.send_header("Cache-Control", cache or "no-store")
             self.end_headers()
