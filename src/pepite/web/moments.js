@@ -3,7 +3,7 @@
 
 import { gotoMoment, zoomToSpan } from './actions.js';
 import { $ } from './dom.js';
-import { dot, evText, leadOf } from './events.js';
+import { currentMoment, dot, evText } from './events.js';
 import { esc, fmtLen, plural } from './format.js';
 import { v } from './player.js';
 import { s, clockAt, emit, on, pieceAt, savedClips, thumbUrl } from './state.js';
@@ -96,11 +96,8 @@ function list() {
   markCurrent();
 }
 
-// light up the row the playhead is on (from its lead-in to 10 s after it)
 function markCurrent(scroll) {
-  const now = v.currentTime || 0;
-  let idx = -1;
-  for (let i = 0; i < s.shown.length; i++) if (s.shown[i].t - leadOf(s.shown[i]) - 0.3 <= now && now <= s.shown[i].t + 10) idx = i;
+  const idx = currentMoment(v.currentTime || 0);
   if (idx === current && !scroll) return;
   current = idx;
   const box = $('moments');

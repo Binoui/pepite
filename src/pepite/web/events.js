@@ -12,6 +12,15 @@ const LEAD = 6;      // a jump lands this many seconds before the moment, to see
 const TAG_LEAD = 20; // a tag is pressed after the play, so land well before it
 export const leadOf = e => e.kind === 'tag' ? TAG_LEAD : LEAD;
 
+export function currentMoment(now) {
+  const cue = s.cue;
+  if (cue && now <= cue.t) {
+    const i = s.shown.findIndex(e => e.t === cue.t && e.kind === cue.kind);
+    if (i >= 0) return i;
+  }
+  return s.shown.findLastIndex(e => e.t <= now && now <= e.t + 10);
+}
+
 export const evText = (e, short) => e.kind !== 'tag' ? e.text : short ? 'Your tag' : 'Your tag (the play is just before it)';
 
 const made = new Map();

@@ -2,7 +2,7 @@
 
 import * as api from './api.js';
 import { $, caption, toast } from './dom.js';
-import { evText, leadOf } from './events.js';
+import { currentMoment, evText, leadOf } from './events.js';
 import { fmtSpan } from './format.js';
 import { refreshInfo, refreshList } from './load.js';
 import { playFrom, playSpan, seek, v } from './player.js';
@@ -125,14 +125,14 @@ export function gotoMoment(e) {
   const t = Math.max(0, e.t - leadOf(e));
   if (span() > 600) setView(e.t - 60, e.t + 60);
   else if (t < s.view.a || e.t > s.view.b) setView(e.t - span() / 2, e.t + span() / 2);
-  playFrom(t);
+  playFrom(t, e);
   caption(`${clockAt(e.t)} · ${evText(e)}`);
-  emit('goto');
 }
 export function jumpMoment(dir) {
   if (!s.shown.length) return toast(s.events.length ? 'No moment of the kinds picked in the list. Turn on more kinds there.' : `${s.game.title} logged nothing for this recording.`);
-  const now = v.currentTime;
-  const e = dir > 0 ? s.shown.find(e => e.t - leadOf(e) > now + 0.5) : [...s.shown].reverse().find(e => e.t - leadOf(e) < now - 0.5);
+  const now = v.currentTime, i = currentMoment(now);
+  const e = i >= 0 ? s.shown[i + dir]
+    : dir > 0 ? s.shown.find(e => e.t > now) : s.shown.findLast(e => e.t < now);
   if (!e) return toast(dir > 0 ? 'No more moments after this point.' : 'No moments before this point.');
   gotoMoment(e);
 }
