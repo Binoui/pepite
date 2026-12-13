@@ -51,6 +51,11 @@ def test_sources_and_montage_survive_web_saves_and_reopen(desk, cuts):
     web = dict(title="New title", format="montage", brief="Music", id=draft["id"], rev=1)
     post(desk, "project", dict(web, clips=clips[::-1]), 400)
     post(desk, "project", dict(web, clips=clips[:1]), 400)
+    post(desk, "project", dict(web, clips=clips, format="short"), 400)
+    prompt = post(desk, "prompt", {"id": draft["id"], "rev": 1})["prompt"]
+    sources = [json.loads(line) for line in prompt.splitlines() if line.startswith("{")]
+    assert [(s["path"], s["start"], s["end"]) for s in sources] == [
+        (str(desk.inbox / c["file"]), c["start"], c["end"]) for c in cuts]
     edited = post(desk, "project", dict(web, clips=clips))
     assert edited["sequence"] == cuts and edited["rev"] == 2
     update = dict(title="Final", id=draft["id"], sequence=cuts[1:])

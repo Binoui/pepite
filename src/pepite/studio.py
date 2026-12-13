@@ -142,7 +142,7 @@ class Studio:
                         raise ValueError("Choose a montage project.")
                     fields["brief"] = current["brief"]
                 elif "sequence" in current:
-                    if fields["clips"] != existing:
+                    if fields["clips"] != existing or fields["format"] != "montage":
                         raise ValueError("Edit this timeline in native Studio to keep its trims.")
                     fields["sequence"] = current["sequence"]
             else:
