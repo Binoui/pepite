@@ -1,6 +1,8 @@
 mod cut;
 mod desk;
+mod montage;
 mod player;
+mod studio;
 mod ui;
 
 use std::time::Duration;
@@ -11,6 +13,7 @@ use gpui::{prelude::*, *};
 use player::{Command, Frame, Player};
 
 struct Clipper {
+    studio: Option<Entity<studio::Studio>>,
     focus: FocusHandle,
     desk: Desk,
     library: Library,
@@ -85,6 +88,7 @@ impl Clipper {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut app = Self {
+            studio: None,
             focus,
             desk: Desk::new(port),
             library: Library::default(),
@@ -96,12 +100,23 @@ impl Clipper {
             track: Default::default(),
             drag: None,
         };
+        let owner = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            owner
+                .read_with(cx, |app, _| app.studio.clone())
+                .ok()
+                .flatten()
+                .is_none_or(|studio| studio.update(cx, |s, cx| s.can_close(cx)))
+        });
         app.refresh(cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(6)).await;
                 if this
                     .update(cx, |app, cx| {
+                        if app.studio.is_some() {
+                            return;
+                        }
                         if app.current.as_ref().is_some_and(|r| r.recording.live)
                             || app.current.is_none() && app.error.is_none()
                         {

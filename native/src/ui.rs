@@ -1,13 +1,13 @@
 use crate::{Action, Clipper, Review, cut::Drag};
 use gpui::{prelude::*, *};
 
-const BG: u32 = 0x121316;
-const PANEL: u32 = 0x1b1d21;
-const HOVER: u32 = 0x2d3037;
-const LINE: u32 = 0x32353b;
-const LIGHT: u32 = 0xeeeeec;
-const MUTED: u32 = 0xa2a7b0;
-const GOLD: u32 = 0xf3ba56;
+pub(super) const BG: u32 = 0x121316;
+pub(super) const PANEL: u32 = 0x1b1d21;
+pub(super) const HOVER: u32 = 0x2d3037;
+pub(super) const LINE: u32 = 0x32353b;
+pub(super) const LIGHT: u32 = 0xeeeeec;
+pub(super) const MUTED: u32 = 0xa2a7b0;
+pub(super) const GOLD: u32 = 0xf3ba56;
 
 fn clock(t: f64) -> String {
     let sec = t as u64;
@@ -18,7 +18,7 @@ fn clock(t: f64) -> String {
     }
 }
 
-fn precise(t: f64) -> String {
+pub(super) fn precise(t: f64) -> String {
     format!("{}.{:01}", clock(t), (t * 10.) as u64 % 10)
 }
 
@@ -33,11 +33,11 @@ fn color(kind: &str) -> u32 {
     }
 }
 
-fn row() -> Div {
+pub(super) fn row() -> Div {
     div().flex().items_center()
 }
 
-fn label(text: impl Into<SharedString>) -> Div {
+pub(super) fn label(text: impl Into<SharedString>) -> Div {
     div().text_size(px(12.)).text_color(rgb(MUTED)).child(text.into())
 }
 
@@ -80,6 +80,15 @@ fn button(
 }
 
 impl Clipper {
+    fn library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(r) = &mut self.current {
+            r.player.send(crate::Command::Pause);
+        }
+        let parent = cx.weak_entity();
+        self.studio = Some(cx.new(|cx| crate::studio::Studio::new(parent, self.desk.clone(), window, cx)));
+        cx.notify();
+    }
+
     fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         use Action::*;
         let key = ev.keystroke.key.as_str();
@@ -89,6 +98,7 @@ impl Clipper {
         }
         let action = match (m.control, key) {
             (true, "q" | "w") => return window.remove_window(),
+            (true, "2") => return self.library(window, cx),
             (true, "enter") => Export,
             (true, "z") => Undo,
             (false, "space") => Toggle,
@@ -455,6 +465,9 @@ impl Clipper {
 
 impl Render for Clipper {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(studio) = &self.studio {
+            return div().size_full().child(studio.clone()).into_any_element();
+        }
         let mut header = row()
             .h(px(55.))
             .flex_none()
@@ -475,13 +488,22 @@ impl Render for Clipper {
         } else {
             header = header.child(div().flex_1());
         }
-        header = header.child(label(format!("{} saved", self.library.clips.len()))).child(button(
-            cx,
-            "Refresh",
-            "R",
-            Action::Refresh,
-            self.refreshing.is_none() && !self.exporting,
-        ));
+        header = header
+            .child(
+                row()
+                    .id("library")
+                    .h(px(33.))
+                    .px_3()
+                    .gap_2()
+                    .bg(rgb(HOVER))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(0x40434b)))
+                    .child("Library")
+                    .child(label(format!("{}", self.library.clips.len())))
+                    .on_click(cx.listener(|app, _, w, cx| app.library(w, cx))),
+            )
+            .child(button(cx, "Refresh", "R", Action::Refresh, self.refreshing.is_none() && !self.exporting));
         let mut body = div().flex_1().min_w_0().flex().flex_col();
         if let Some(error) = &self.error {
             body = body.child(div().p_3().bg(rgb(0x492525)).child(error.clone()));
@@ -511,5 +533,6 @@ impl Render for Clipper {
             .on_key_down(cx.listener(Self::key))
             .child(header)
             .child(row().flex_1().min_h_0().items_stretch().child(self.sidebar(cx)).child(body))
+            .into_any_element()
     }
 }
