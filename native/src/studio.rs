@@ -42,6 +42,10 @@ struct Playback {
     _frames: Task<()>,
 }
 
+fn preview_position(cursor: f64, reported: f64, was_paused: bool, paused: bool) -> f64 {
+    if was_paused && paused { cursor } else { reported }
+}
+
 impl Editor {
     fn dirty(&self) -> bool {
         self.project
@@ -249,9 +253,12 @@ impl Studio {
                         match update {
                             Err(err) => e.error = Some(err),
                             Ok(frame) => {
-                                if !frame.paused || p.frame.as_ref().is_some_and(|last| !last.paused) {
-                                    e.position = p.player.position(&frame).clamp(0., e.timeline.duration());
-                                }
+                                e.position = preview_position(
+                                    e.position,
+                                    p.player.position(&frame).clamp(0., e.timeline.duration()),
+                                    p.frame.as_ref().is_none_or(|last| last.paused),
+                                    frame.paused,
+                                );
                                 if let Some(old) = p.frame.take()
                                     && old.pixels.id != frame.pixels.id
                                 {
@@ -466,5 +473,21 @@ impl Studio {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_position;
+
+    #[test]
+    fn paused_seek_owns_the_cursor_until_playback_resumes() {
+        let seek = preview_position(3., 2., true, true);
+        assert_eq!(seek, 3.);
+        let playing = preview_position(seek, 3.2, true, false);
+        assert_eq!(playing, 3.2);
+        let stopped = preview_position(playing, 3.5, false, true);
+        assert_eq!(stopped, 3.5);
+        assert_eq!(preview_position(stopped, 2., true, true), stopped);
     }
 }
