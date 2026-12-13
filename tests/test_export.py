@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -57,6 +58,42 @@ def test_clip_events_keep_their_fields_and_order(desk, media):
         ("kill", "Foe", None), ("tag", None, None), ("kill", "Bar", 2)]
     lead = length(desk.inbox / meta["file"]) - 8.0
     assert [round(e["t"] - lead, 1) for e in events] == [2.0, 4.0, 6.0]
+
+
+def test_simultaneous_exports_keep_both_clips(desk, media):
+    use_media(media, desk.root)
+    desk.start()
+
+    def save(end):
+        response = desk.post("/api/export", {"name": NAME, "start": 0, "end": end, "label": "play"})
+        assert response.status == 200
+        return response.json()
+
+    with ThreadPoolExecutor(2) as pool:
+        clips = list(pool.map(save, (4, 8)))
+    assert len({c["file"] for c in clips}) == 2
+    for c in clips:
+        video = desk.inbox / c["file"]
+        assert length(video) == pytest.approx(c["end"], abs=0.15)
+        assert json.loads(video.with_suffix(".json").read_text()) == c
+
+
+def test_empty_export_leaves_no_clip(desk, media, fakes):
+    use_media(media, desk.root)
+    fakes("ffmpeg", '#!/bin/sh\nfor output do :; done\ntouch "$output"\n')
+    response = desk.post("/api/export", {"name": NAME, "start": 0, "end": 4, "label": "play"})
+    assert response.status == 500
+    assert not list(desk.inbox.iterdir())
+
+
+def test_export_preserves_orphan_metadata(desk, media):
+    use_media(media, desk.root)
+    desk.inbox.mkdir()
+    existing = desk.inbox / "2026-11-20_play-1.json"
+    existing.write_text("{}")
+    response = desk.post("/api/export", {"name": NAME, "start": 0, "end": 4, "label": "play"})
+    assert response.json()["file"] == "2026-11-20_play-2.mp4"
+    assert existing.read_text() == "{}"
 
 
 def test_a_pruned_sessions_clip_still_counts_its_kills(desk, media):

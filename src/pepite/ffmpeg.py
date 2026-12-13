@@ -34,6 +34,5 @@ def cut(src: Path, start: float, length: float, dst: Path) -> None:
     r = subprocess.run([*_QUIET, "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{length:.3f}", "-map", "0",
                         "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(dst)],
                        capture_output=True, text=True)
-    if r.returncode != 0 or not dst.exists():
-        dst.unlink(missing_ok=True)
+    if r.returncode != 0 or not dst.exists() or not dst.stat().st_size:
         raise RuntimeError(r.stderr.strip() or "ffmpeg failed")
