@@ -13,7 +13,7 @@ You can clip, watch, and organize videos without an AI account.
 - Pépite draws the game's lanes under the timeline. Exported clips get a `.json` beside them with
   the moments inside the clip.
 - The Python service uses the standard library and listens on 127.0.0.1 only.
-  The web app needs no build step. Linux users can also try the [native Clipper](#native-clipper).
+  The web app needs no build step. Linux users can also try the [native app](#native-clipper).
 
 ## Needs
 
@@ -68,14 +68,14 @@ before the playhead. Press **Ctrl+Z** to undo a cut.
 
 The optional Rust app uses GPUI for the window and libmpv for playback on Wayland or X11.
 It reads recordings, tags and game moments from the same local service as the web app.
-Exports appear in the same Library. Keep using the web app for Studio and project management.
+Both apps share a Library. The desktop app can also [edit and export montages](#native-studio).
 
 From a checkout, install Rust through rustup. The `native` directory selects the Rust version.
 You also need a C toolchain, pkg-config, libmpv, libxcb, libxkbcommon with X11 support and a Vulkan driver.
 On Arch, the library packages are `mpv`, `libxcb`, `libxkbcommon` and `libxkbcommon-x11`.
 
 If an older Pépite service is running, finish any exports and run `systemctl --user stop pepite`
-before the first launch. The next launch loads the fix for simultaneous exports.
+before the first launch. The next launch from this checkout loads the new Studio endpoints.
 The recorder keeps running.
 
 ```bash
@@ -98,7 +98,26 @@ to move ten. **N** and **Shift+N** jump between moments. **Z** zooms to a minute
 **B** selects up to 30 seconds before the playhead. **Ctrl+Z** undoes a trim.
 **R** refreshes the list. An open live part refreshes automatically.
 
-## Make an edit in Studio
+## Native Studio
+
+1. Click **Library** or press **Ctrl+2**. Select clips in playback order and click **Create montage**.
+   Studio opens the full MP4, including any footage before the marked start.
+2. Drag a cut along the timeline to move it. **Alt+←** and **Alt+→** move it one place.
+   **Ctrl+D** duplicates it with independent trims. **Delete** removes it from the montage.
+3. Click the timeline to seek. Press **I** or **O** to trim the current cut at the playhead.
+   Drag either end of **Source trim** to bring footage back. **Ctrl+Z** undoes an edit.
+4. Press **Home** then **Space** to watch the sequence. Click the title to rename it.
+   **Ctrl+S** saves. **Esc** saves and returns to Library, where you can reopen the montage.
+5. Press **Ctrl+Enter** to save and export. Use **Copy latest MP4 path** to locate the file.
+
+A montage has one track with up to 50 cuts of at least 0.1 seconds each. Originals stay intact.
+FFmpeg writes a new 1080p30 H.264 file with stereo AAC to `studio/<project-id>/renders/`
+in the inbox for each export. Clips without audio play silently in the export.
+
+## Make an edit in web Studio
+
+For a montage saved with native cuts, you can still change its title or brief and watch exported
+versions here. Open it in the desktop app to edit the sequence.
 
 1. In Library, select one or more clips. Use the play button to watch a clip in a new tab.
 2. Choose **Open in Studio**. You can also open Studio after an export in Clipper.
@@ -209,7 +228,10 @@ native/src/
   main.rs           window lifecycle, recording selection and commands
   ui.rs             GPUI controls and timeline
   cut.rs            in and out marks, trim handles and zoom
-  desk.rs           the local service API, in part seconds
+  desk.rs           the local service API and montage playback URLs
+  montage.rs        ordered source ranges, selection and undo history
+  studio.rs         Library, Studio and preview state
+  studio/view.rs    GPUI catalog, timeline and trim controls
   player.rs         libmpv playback on a worker thread
 src/pepite/
   cli.py            the pepite command: hotkeys, autostart, the two services
@@ -220,6 +242,7 @@ src/pepite/
   timeline.py       the game's events lined up with a recording
   export.py         cutting a clip (ffmpeg stream copy, no re-encode) and its .json
   studio.py         project files and version discovery
+  montage.py        source checks and FFmpeg montage export
   handoff.py        edit prompts, request history, and optional T3 handoff
   desk.py           what the page can ask for, as plain data
   server.py         HTTP around desk.py: one line per route

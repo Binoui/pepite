@@ -1,4 +1,5 @@
 use crate::cut::{Cut, Marks};
+use crate::montage::{Segment, Timeline};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -26,22 +27,43 @@ pub struct Recording {
 
 #[derive(Default)]
 pub struct Library {
+    pub inbox: std::path::PathBuf,
     pub recordings: Vec<Recording>,
     pub clips: Vec<Clip>,
+    pub projects: Vec<Project>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub rev: u64,
+    pub title: String,
+    pub format: String,
+    pub clips: Vec<String>,
+    pub sequence: Option<Vec<Segment>>,
+    pub versions: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
 pub struct Clip {
     pub file: String,
     session: String,
     #[serde(default)]
     part: usize,
-    start: f64,
-    end: f64,
-    events: Option<Vec<serde::de::IgnoredAny>>,
+    pub start: f64,
+    pub end: f64,
+    #[serde(default)]
+    pub game: String,
+    #[serde(default)]
+    pub note: String,
+    events: Option<Vec<serde_json::Value>>,
 }
 
 impl Clip {
+    pub fn ticks(&self) -> impl Iterator<Item = f64> + '_ {
+        self.events.iter().flatten().filter_map(|event| event.get("t")?.as_f64())
+    }
+
     pub fn matches(&self, part: &Part, cut: Cut) -> bool {
         self.session == part.name
             && self.part == part.index
@@ -101,8 +123,12 @@ impl Desk {
     pub fn library(&self) -> Result<Library> {
         #[derive(Deserialize)]
         struct State {
+            #[serde(default)]
+            inbox: std::path::PathBuf,
             sessions: Vec<Session>,
             clips: Vec<serde_json::Value>,
+            #[serde(default)]
+            projects: Vec<Project>,
         }
         #[derive(Deserialize)]
         struct Session {
@@ -154,7 +180,7 @@ impl Desk {
             }
         }
         let clips = state.clips.into_iter().filter_map(|clip| serde_json::from_value(clip).ok()).collect();
-        Ok(Library { recordings, clips })
+        Ok(Library { inbox: state.inbox, recordings, clips, projects: state.projects })
     }
 
     pub fn media(&self, part: &Part) -> String {
@@ -178,36 +204,100 @@ impl Desk {
         Ok(moments)
     }
 
-    pub fn export(&self, part: &Part, cut: Cut, label: &str) -> Result<Clip> {
-        #[derive(Serialize)]
-        struct Export<'a> {
-            name: &'a str,
-            part: usize,
-            start: f64,
-            end: f64,
-            label: &'a str,
-        }
+    fn post<T: serde::de::DeserializeOwned>(&self, path: &str, body: impl Serialize) -> Result<T> {
         #[derive(Deserialize)]
         struct Failure {
             error: String,
         }
-
         let mut response = self
             .http
-            .post(format!("{}/api/export", self.origin))
-            .send_json(Export {
-                name: &part.name,
-                part: part.index,
-                start: cut.start(),
-                end: cut.end(),
-                label,
-            })
-            .context("Export interrupted. Check the inbox before retrying.")?;
+            .post(format!("{}{path}", self.origin))
+            .config()
+            .timeout_global(if path == "/api/render" { None } else { Some(Duration::from_secs(60)) })
+            .build()
+            .send_json(body)
+            .context("Lost contact with Pépite. Check the Library before retrying.")?;
         if !response.status().is_success() {
-            bail!("{}", response.body_mut().read_json::<Failure>()?.error);
+            let message = response.body_mut().read_json::<Failure>()?.error;
+            if message == "unknown endpoint" {
+                bail!("Restart the Pépite service to enable Studio.")
+            }
+            bail!("{message}");
         }
-        Ok(response.body_mut().read_json()?)
+        Ok(response.body_mut().with_config().limit(64 * 1024 * 1024).read_json()?)
     }
+
+    pub fn poster(&self, file: &str) -> Result<Vec<u8>> {
+        ensure!(clip_name(file), "Invalid clip");
+        let mut res = self.http.get(format!("{}/poster/{file}.jpg", self.origin)).call()?;
+        ensure!(res.status().is_success(), "No poster");
+        Ok(res.body_mut().read_to_vec()?)
+    }
+
+    pub fn compose(&self, files: &[String], project: Option<&Project>) -> Result<Timeline> {
+        #[derive(Deserialize)]
+        struct Sources {
+            durations: std::collections::HashMap<String, f64>,
+        }
+        ensure!(files.iter().all(|f| clip_name(f)), "Invalid clip name");
+        let Sources { durations } = self.post("/api/sources", serde_json::json!({"clips": files}))?;
+        let cuts = project.and_then(|p| p.sequence.clone()).unwrap_or_else(|| {
+            files
+                .iter()
+                .map(|file| Segment {
+                    file: file.clone(),
+                    start: 0.,
+                    end: durations.get(file).copied().unwrap_or_default(),
+                })
+                .collect()
+        });
+        ensure!(cuts.iter().all(|cut| files.contains(&cut.file)), "Unknown source in project");
+        Timeline::new(cuts, durations)
+    }
+
+    pub fn preview(&self, timeline: &Timeline) -> String {
+        use std::fmt::Write;
+        let mut edl = String::from("edl://");
+        for cut in timeline.cuts() {
+            let url = format!("{}/clip/{}", self.origin, cut.file);
+            write!(edl, "%{}%{url},{:.9},{:.9};", url.len(), cut.start, cut.length()).unwrap();
+        }
+        edl
+    }
+
+    pub fn save(&self, project: Option<&Project>, title: &str, cuts: &[Segment]) -> Result<Project> {
+        let mut data = serde_json::json!({"title":title,"sequence":cuts});
+        if let Some(p) = project {
+            data["id"] = p.id.clone().into();
+            data["rev"] = p.rev.into();
+        }
+        self.post("/api/montage", data)
+    }
+
+    pub fn render(&self, project: &Project) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Rendered {
+            file: String,
+        }
+        let result: Rendered =
+            self.post("/api/render", serde_json::json!({"id":project.id,"rev":project.rev}))?;
+        Ok(result.file)
+    }
+
+    pub fn export(&self, part: &Part, cut: Cut, label: &str) -> Result<Clip> {
+        self.post(
+            "/api/export",
+            serde_json::json!({
+                "name":part.name,"part":part.index,"start":cut.start(),"end":cut.end(),"label":label
+            }),
+        )
+    }
+}
+
+fn clip_name(file: &str) -> bool {
+    !file.starts_with('.')
+        && file.ends_with(".mp4")
+        && file.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import montage
 from .export import CLIP, MAX_FILENAME, Inbox, regular_file_in
 from .handoff import FORMATS, history
 from .store import NotFound
@@ -84,7 +85,13 @@ class Studio:
             rev, updated = data.get("rev"), data.get("updated")
             if type(rev) is not int or rev < 1 or not isinstance(updated, str) or not updated:
                 raise ValueError
-            return dict(id=project_id, rev=rev, updated=updated, **_fields(data))
+            fields = _fields(data)
+            if "sequence" in data:
+                cuts = montage.sequence(data["sequence"])
+                if montage.clip_names(cuts) != fields["clips"]:
+                    raise ValueError
+                fields["sequence"] = cuts
+            return dict(id=project_id, rev=rev, updated=updated, **fields)
         except (OSError, ValueError):
             raise NotFound("Cannot read this project.") from None
 
@@ -105,19 +112,39 @@ class Studio:
                     continue
         return sorted(projects, key=lambda p: p["updated"], reverse=True)
 
+    def _revision(self, project_id: str, rev: int) -> dict:
+        if type(rev) is not int or rev < 1:
+            raise ValueError("Missing or invalid project revision.")
+        current = self._read(project_id)
+        if rev != current["rev"]:
+            raise ConflictError("Another tab saved this project. Copy your changes before reloading.")
+        return current
+
     def save(self, payload: dict) -> dict:
-        fields = _fields(payload)
+        return self._save(payload, _fields(payload))
+
+    def save_montage(self, payload: dict) -> dict:
+        cuts = montage.sequence(payload.get("sequence"))
+        fields = _fields(dict(title=payload.get("title"), format="montage", brief="", clips=montage.clip_names(cuts)))
+        montage.check_ranges(cuts, montage.sources(self.inbox, fields["clips"]))
+        return self._save(payload, {**fields, "sequence": cuts})
+
+    def _save(self, payload: dict, fields: dict) -> dict:
         with self._lock:
             if self.root.is_symlink():
                 raise ValueError("Invalid Studio directory.")
             if "id" in payload:
                 project_id, rev = payload["id"], payload.get("rev")
-                if type(rev) is not int or rev < 1:
-                    raise ValueError("Missing or invalid project revision.")
-                current = self._read(project_id)
-                if rev != current["rev"]:
-                    raise ConflictError("Another tab saved this project. Copy your changes before reloading.")
+                current = self._revision(project_id, rev)
                 existing = current["clips"]
+                if "sequence" in fields:
+                    if current["format"] != "montage":
+                        raise ValueError("Choose a montage project.")
+                    fields["brief"] = current["brief"]
+                elif "sequence" in current:
+                    if fields["clips"] != existing or fields["format"] != "montage":
+                        raise ValueError("Edit this timeline in native Studio to keep its trims.")
+                    fields["sequence"] = current["sequence"]
             else:
                 if "rev" in payload:
                     raise ValueError("Missing project ID.")
@@ -134,6 +161,28 @@ class Studio:
             updated = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
             _write(folder / "project.json", dict(id=project_id, rev=rev + 1, updated=updated, **fields))
             return self.get(project_id)
+
+    def render_montage(self, project_id: str, rev: int) -> str:
+        project = self._revision(project_id, rev)
+        if project["format"] != "montage":
+            raise ValueError("Choose a montage project.")
+        folder = self.root / project_id / "renders"
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError("Invalid renders directory.")
+        media = montage.sources(self.inbox, project["clips"])
+        cuts = project.get("sequence")
+        if cuts is None:
+            cuts = montage.sequence([dict(file=name, start=0, end=src.duration) for name, src in media.items()])
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".render-") as tmp:
+            output = Path(tmp) / "output.mp4"
+            montage.encode(cuts, media, output)
+            with self._lock:
+                self._revision(project_id, rev)
+                if folder.is_symlink():
+                    raise ValueError("Invalid renders directory.")
+                name = f"montage-r{rev}-{secrets.token_hex(6)}.mp4"
+                os.link(output, folder / name)
+            return name
 
     def render(self, project_id: str, file: str) -> Path:
         self._read(project_id)

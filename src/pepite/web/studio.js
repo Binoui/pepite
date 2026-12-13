@@ -86,6 +86,8 @@ function preview(kind, file) {
 
 function sources() {
   const box = $('sourceList'), files = project.clips;
+  $('timelineHint').hidden = !project.timeline;
+  $('projectFormat').disabled = project.timeline;
   const clips = new Map(s.list.clips.map(c => [c.file, c]));
   box.replaceChildren();
   $('sourceCount').textContent = files.length;
@@ -97,7 +99,7 @@ function sources() {
       ${c ? `<img alt="" src="${poster(file)}">` : ''}
       <span>${esc(clipTitle(file))}<small>${c ? fmtClip(c.end - c.start) : 'Missing clip'}</small></span>
     </button>
-    <div class="tools" ${files.length === 1 ? 'hidden' : ''}>
+    <div class="tools" ${project.timeline || files.length === 1 ? 'hidden' : ''}>
       <button aria-label="Move up" ${i ? '' : 'disabled'}>↑</button>
       <button aria-label="Move down" ${i + 1 < files.length ? '' : 'disabled'}>↓</button>
       <button ${files.length === 1 ? 'disabled' : ''}>Remove</button>
@@ -112,7 +114,7 @@ function sources() {
   const add = $('addClip');
   add.replaceChildren(new Option('Choose from Library', ''));
   for (const file of clips.keys()) if (!files.includes(file)) add.add(new Option(file, file));
-  add.disabled = add.options.length === 1;
+  add.disabled = project.timeline || add.options.length === 1;
   add.parentElement.hidden = add.disabled;
   const missing = files.some(f => !clips.has(f));
   $('prepare').disabled = missing;
@@ -158,7 +160,7 @@ on('route', () => {
   project = request = null;
   if (s.route.page !== 'studio') return;
   const p = s.list.projects.find(x => x.id === s.route.id);
-  project = { id: p.id, rev: p.rev, clips: [...p.clips], dirty: false };
+  project = { id: p.id, rev: p.rev, clips: [...p.clips], dirty: false, timeline: !!p.sequence };
   selected = p.versions.length ? { kind: 'render', file: p.versions[0] } : { kind: 'clip' };
   $('projectTitle').value = p.title;
   $('projectFormat').value = p.format;

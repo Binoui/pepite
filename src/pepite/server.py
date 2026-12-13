@@ -10,6 +10,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import montage
 from .desk import Desk
 from .store import NAME, NotFound
 from .studio import ConflictError
@@ -129,6 +130,22 @@ def project(h, req):
 
 
 @local_json
+def sources(h, req):
+    media = montage.sources(h.desk.inbox, req["clips"])
+    h.send_json({"durations": {name: source.duration for name, source in media.items()}})
+
+
+@local_json
+def save_montage(h, req):
+    h.send_json(h.desk.studio.save_montage(req))
+
+
+@local_json
+def render_montage(h, req):
+    h.send_json({"file": h.desk.studio.render_montage(req["id"], req["rev"])})
+
+
+@local_json
 def prompt(h, req):
     h.send_json(h.desk.handoff.prepare(req))
 
@@ -158,6 +175,9 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("POST", r"/api/keep", keep),
     ("POST", r"/api/unkeep", unkeep),
     ("POST", r"/api/project", project),
+    ("POST", r"/api/sources", sources),
+    ("POST", r"/api/montage", save_montage),
+    ("POST", r"/api/render", render_montage),
     ("POST", r"/api/prompt", prompt),
     ("POST", r"/api/handoff", handoff),
 ]]

@@ -14,7 +14,7 @@ pytestmark = [needs_ffmpeg, pytest.mark.skipif(not BINARY, reason="set PEPITE_DE
 
 
 @contextmanager
-def clipper(desk, tmp_path):
+def clipper(desk, tmp_path, *, video=True):
     desk.start()
     display = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "1440x900x24", "-nolisten", "tcp"],
                                stdout=subprocess.PIPE, text=True)
@@ -42,8 +42,14 @@ def clipper(desk, tmp_path):
                 count, signature = data.split()
                 return signature if int(count) > 500 else None
 
-            wait_for_frame(frame)
-            yield keys, frame
+            def pixel():
+                rgb = subprocess.check_output(["magick", "import", "-window", window, "-crop", "1x1+730+250",
+                                               "-depth", "8", "rgb:-"], env=env, timeout=5)
+                return dominant(rgb)
+
+            if video:
+                wait_for_frame(frame)
+            yield keys, frame if video else pixel
         finally:
             app.terminate()
             app.wait(timeout=5)
@@ -103,3 +109,60 @@ def test_clip_from_second_part(desk, media, tmp_path):
     assert 9.9 <= duration <= 11.1
     assert event["t"] == pytest.approx(duration - 8, abs=0.15)
     assert desk.get("/api/state").json()["clips"][0]["file"] == clip.name
+
+
+def dominant(rgb):
+    return ("red", "green", "blue")[rgb.index(max(rgb))] if max(rgb) - min(rgb) > 80 else None
+
+
+def wait_until(predicate):
+    for _ in range(100):
+        if predicate():
+            return
+        time.sleep(0.08)
+    pytest.fail("Native montage did not reach the expected state")
+
+
+def test_native_montage(desk, tmp_path):
+    desk.inbox.mkdir()
+    names = []
+    for i, color in enumerate(("red", "green", "blue")):
+        name = f"play-{color}.mp4"
+        names.insert(0, name)
+        clip = desk.inbox / name
+        audio = [] if color == "blue" else ["-f", "lavfi", "-i", "sine=duration=2"]
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=320x180:r=30:d=2",
+                        *audio, "-c:v", "libx264", "-c:a", "aac", str(clip)],
+                       check=True)
+        meta = dict(file=name, session="2026-11-20_20-00-00", part=0, start=0, end=1.7, events=[])
+        sidecar = clip.with_suffix(".json")
+        sidecar.write_text(json.dumps(meta))
+        os.utime(sidecar, (T0 + i, T0 + i))
+
+    with clipper(desk, tmp_path, video=False) as (keys, pixel):
+        keys("ctrl+2", "ctrl+a", "Return")
+        wait_until(lambda: pixel() == "blue")
+        keys("alt+Right", "Right", "i", "ctrl+s")
+        studio = desk.inbox / "studio"
+        wait_until(lambda: list(studio.glob("*/project.json")))
+        [project] = studio.glob("*/project.json")
+        saved = json.loads(project.read_text())
+        cuts = saved["sequence"]
+        assert [cut["file"] for cut in cuts] == [names[1], names[0], names[2]]
+        assert cuts[1]["start"] == pytest.approx(1, abs=0.1)
+        keys("Escape", "ctrl+o")
+        wait_until(lambda: pixel() == "green")
+        keys("space")
+        wait_until(lambda: pixel() == "blue")
+        wait_until(lambda: pixel() == "red")
+        keys("ctrl+Return")
+        wait_until(lambda: list((project.parent / "renders").glob("*.mp4")))
+        [video] = (project.parent / "renders").glob("*.mp4")
+    duration = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                       "-of", "csv=p=0", str(video)])
+    assert float(duration) == pytest.approx(5, abs=0.12)
+    for t, color in [(1, "green"), (2.5, "blue"), (3.5, "red")]:
+        rgb = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(video),
+                                       "-vf", "scale=1:1", "-frames:v", "1", "-pix_fmt", "rgb24",
+                                       "-f", "rawvideo", "-"])
+        assert dominant(rgb) == color
