@@ -12,7 +12,8 @@ You can clip, watch, and organize videos without an AI account.
   **Alt+F11** starts a new part of a long session.
 - Pépite draws the game's lanes under the timeline. Exported clips get a `.json` beside them with
   the moments inside the clip.
-- Python with no dependencies, and a page with no build step. Listens on 127.0.0.1 only.
+- The Python service uses the standard library and listens on 127.0.0.1 only.
+  The web app needs no build step. Linux users can also try the [native Clipper](#native-clipper).
 
 ## Needs
 
@@ -62,6 +63,40 @@ of the live recording or the most recent available session.
 
 Without a combat log, use **I** and **O** to set the start and end. Press **B** for the last 30 seconds
 before the playhead. Press **Ctrl+Z** to undo a cut.
+
+## Native Clipper
+
+The optional Rust app uses GPUI for the window and libmpv for playback on Wayland or X11.
+It reads recordings, tags and game moments from the same local service as the web app.
+Exports appear in the same Library. Keep using the web app for Studio and project management.
+
+From a checkout, install Rust through rustup. The `native` directory selects the Rust version.
+You also need a C toolchain, pkg-config, libmpv, libxcb, libxkbcommon with X11 support and a Vulkan driver.
+On Arch, the library packages are `mpv`, `libxcb`, `libxkbcommon` and `libxkbcommon-x11`.
+
+If an older Pépite service is running, finish any exports and run `systemctl --user stop pepite`
+before the first launch. The next launch loads the fix for simultaneous exports.
+The recorder keeps running.
+
+```bash
+(cd native && cargo build --release --locked)
+PATH="$PWD/native/target/release:$PATH" uv run pepite desktop
+```
+
+`pepite desktop` starts the usual services if needed. If the current service is already running,
+open `native/target/release/pepite-desktop` directly with the same `PEPITE_PORT`.
+To keep the binary on your path, run `(cd native && cargo install --locked --path .)`
+and include Cargo's bin directory in `PATH`. **Alt+F10** still opens the web Clipper.
+
+Select a recording part. Click a moment to watch it or **Clip** to select a range.
+Drag the gold handles or press **I** and **O**. Press **P** to preview and **Ctrl+Enter**
+to export. The 960 × 540 preview uses software rendering. Export copies the original streams
+from the previous keyframe, so the saved MP4 can start slightly earlier.
+
+Use **Space** to play or pause, **←** and **→** to move one second, and **J** and **L**
+to move ten. **N** and **Shift+N** jump between moments. **Z** zooms to a minute.
+**B** selects up to 30 seconds before the playhead. **Ctrl+Z** undoes a trim.
+**R** refreshes the list. An open live part refreshes automatically.
 
 ## Make an edit in Studio
 
@@ -161,7 +196,21 @@ The tests build throwaway sessions and game logs, start a real server on them an
 page gets, so they hold whatever the code behind the API looks like. The recorder is tested with a
 stand-in for `gpu-screen-recorder`.
 
+The native window tests also need Xvfb, xdotool and ImageMagick 7. They use a private display
+and test recordings. From the repository root, run
+
+```bash
+(cd native && cargo test --locked && cargo build --locked)
+PEPITE_DESKTOP="$PWD/native/target/debug/pepite-desktop" uv run pytest -q
 ```
+
+```
+native/src/
+  main.rs           window lifecycle, recording selection and commands
+  ui.rs             GPUI controls and timeline
+  cut.rs            in and out marks, trim handles and zoom
+  desk.rs           the local service API, in part seconds
+  player.rs         libmpv playback on a worker thread
 src/pepite/
   cli.py            the pepite command: hotkeys, autostart, the two services
   config.py         every setting, read once from the environment
@@ -190,7 +239,7 @@ tests/
 
 Rules that keep it small:
 
-- No runtime dependencies and no build step: the server is the standard library, the page is plain modules.
+- Keep the server on the Python standard library and the web app in plain modules.
 - The Clipper API and timeline use part seconds. Inbox events use clip seconds. Every conversion goes through `clock.py`.
 - A page module never calls another one to redraw. It changes `state.js` and says what changed.
 - Only `store.py` knows the session layout. It reads the session's `game` file and uses `wow` for older
