@@ -130,8 +130,9 @@ def test_native_montage(desk, tmp_path):
         name = f"play-{color}.mp4"
         names.insert(0, name)
         clip = desk.inbox / name
+        audio = [] if color == "blue" else ["-f", "lavfi", "-i", "sine=duration=2"]
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=320x180:r=30:d=2",
-                        "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libx264", "-c:a", "aac", str(clip)],
+                        *audio, "-c:v", "libx264", "-c:a", "aac", str(clip)],
                        check=True)
         meta = dict(file=name, session="2026-11-20_20-00-00", part=0, start=0, end=1.7, events=[])
         sidecar = clip.with_suffix(".json")

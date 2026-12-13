@@ -79,6 +79,9 @@ fn play(
         .set_property("pause", true)?
         .set_property("start", start.to_string())?
         .build()?;
+    if url.starts_with("edl://") {
+        mpv.set_property("af", "lavfi=[aresample=async=1:min_hard_comp=0.01]")?;
+    }
     let mut render = RenderContext::new_software(&mpv)?;
     let notify = move || {
         let _ = wake.try_send(());
