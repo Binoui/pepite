@@ -319,14 +319,11 @@ class HlsSession(Session):
         use = [p for p in self.pieces()[0] if p.start + p.length > a and p.start < b]
         if not use or not all(PIECE.match(p.file) for p in use):
             raise RuntimeError("that part of the session isn't recorded yet")
-        tmp = self.path / f".export-{datetime.now().timestamp():.6f}.mp4"
-        try:
-            with tmp.open("wb") as out:
-                for f in ["init.mp4"] + [p.file for p in use]:
-                    out.write((self.path / f).read_bytes())
-            yield tmp, a - use[0].start
-        finally:
-            tmp.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(dir=self.path, prefix=".export-", suffix=".mp4") as out:
+            for f in ["init.mp4"] + [p.file for p in use]:
+                out.write((self.path / f).read_bytes())
+            out.flush()
+            yield Path(out.name), a - use[0].start
 
 
 class FileSession(Session):

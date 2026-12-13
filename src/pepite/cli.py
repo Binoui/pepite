@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -14,6 +15,7 @@ from .config import Config
 USAGE = """usage: pepite <command>
   autostart   start the recorder and Pépite in the background (only on $PEPITE_HOST, if set)
   open        start both if they aren't running, then open Clipper (Alt+F10)
+  desktop     start both and open the optional native Clipper
   tag         tag this moment of the live session, right after a play worth clipping (Alt+F12)
   split       start a new part of the live session; no gap, it is only a mark (Alt+F11)
   retag       add the game's moments to clips that were exported without them
@@ -81,6 +83,12 @@ def main() -> None:
         case ["open"]:
             ensure(cfg)
             subprocess.run(["xdg-open", f"http://127.0.0.1:{cfg.port}/#quick"])
+        case ["desktop"]:
+            binary = shutil.which("pepite-desktop")
+            if not binary:
+                sys.exit("Install pepite-desktop first. See the native Clipper instructions in the README.")
+            ensure(cfg)
+            os.execl(binary, binary)
         case ["tag"]:
             hotkey(cfg, "/api/tag", lambda r: f"Tagged ({r['count']} this session)", "bookmark-new", 1500)
         case ["split"]:

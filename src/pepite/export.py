@@ -6,6 +6,7 @@ before the start mark, so the file runs a little longer than asked and the extra
 """
 
 import json
+import os
 import re
 import stat
 import tempfile
@@ -91,13 +92,23 @@ class Inbox:
                 still.replace(out)
         return out
 
-    def new_clip(self, day: str, label: str) -> Path:
-        self.path.mkdir(parents=True, exist_ok=True)
+    def publish_clip(self, video: Path, day: str, label: str) -> Path:
         slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "clip"
         n = 1
-        while (self.path / f"{day}_{slug}-{n}.mp4").exists():
+        while True:
+            path = self.path / f"{day}_{slug}-{n}.mp4"
             n += 1
-        return self.path / f"{day}_{slug}-{n}.mp4"
+            if os.path.lexists(path.with_suffix(".json")):
+                continue
+            try:
+                path.touch(exist_ok=False)
+            except FileExistsError:
+                continue
+            try:
+                return video.replace(path)
+            except OSError:
+                path.unlink(missing_ok=True)
+                raise
 
 
 def clip_events(timelines: Timelines, session: Session, a: float, b: float, clip: Path) -> list[dict]:
@@ -119,9 +130,11 @@ def export(inbox: Inbox, timelines: Timelines, session: Session, part: Part, sta
     """Cut part seconds start..end into a new clip."""
     clock = session.clock(part)
     a, b = clock.session(start), clock.session(end)
-    with session.footage(a, b) as (src, at):
-        dst = inbox.new_clip(session.day, label)
-        ffmpeg.cut(src, at, b - a, dst)
+    inbox.path.mkdir(parents=True, exist_ok=True)
+    with session.footage(a, b) as (src, at), tempfile.TemporaryDirectory(dir=inbox.path, prefix=".export-") as tmp:
+        video = Path(tmp) / "clip.mp4"
+        ffmpeg.cut(src, at, b - a, video)
+        dst = inbox.publish_clip(video, session.day, label)
     meta = {"file": dst.name, "session": session.name, "game": session.game, "part": part.index,
             "start": round(start, 3), "end": round(end, 3), "session_time": round(a, 3), "note": note,
             "exported": datetime.now().isoformat(timespec="seconds")}

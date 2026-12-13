@@ -245,6 +245,15 @@ LOGGED = '#!/bin/sh\necho "$@" >> "$CALLS/$(basename "$0")"\n'
 CLI = [sys.executable, "-m", "pepite"]
 
 
+def test_desktop_uses_the_configured_service_without_opening_a_browser(desk, fakes):
+    fakes("systemctl", "#!/bin/sh\nexit 0\n")
+    fakes("xdg-open", LOGGED)
+    fakes("pepite-desktop", '#!/bin/sh\necho "$PEPITE_PORT"\n')
+    desk.start()
+    assert desk.run([*CLI, "desktop"]).strip() == str(desk.port)
+    assert not (fakes.calls / "xdg-open").exists()
+
+
 def test_tag_hotkey_says_how_it_went(desk, fakes):
     fakes("systemctl", "#!/bin/sh\nexit 0\n")  # both services are running
     fakes("notify-send", LOGGED)
