@@ -1,0 +1,105 @@
+import json
+import os
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from conftest import T0, CombatLog, foe, needs_ffmpeg, use_media
+
+BINARY = os.environ.get("PEPITE_DESKTOP")
+pytestmark = [needs_ffmpeg, pytest.mark.skipif(not BINARY, reason="set PEPITE_DESKTOP to test the native Clipper")]
+
+
+@contextmanager
+def clipper(desk, tmp_path):
+    desk.start()
+    display = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "1440x900x24", "-nolisten", "tcp"],
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        number = display.stdout.readline().strip()
+        assert number.isdecimal()
+        runtime = tmp_path / "runtime"
+        runtime.mkdir(mode=0o700)
+        env = dict(desk.env(), DISPLAY=f":{number}", XDG_SESSION_TYPE="x11", XDG_RUNTIME_DIR=str(runtime),
+                   HOME=str(tmp_path), PULSE_SERVER="unix:/dev/null", ALSOFT_DRIVERS="null")
+        for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
+            env.pop(key, None)
+        app = subprocess.Popen([str(Path(BINARY).resolve())], env=env)
+        try:
+            def keys(*strokes):
+                subprocess.run(["xdotool", "key", "--delay", "100", *strokes], env=env, check=True)
+
+            window = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name", "Clipper"],
+                                             env=env, timeout=20).splitlines()[0].decode()
+            subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
+
+            def frame():
+                data = subprocess.check_output(["magick", "import", "-window", window, "-crop", "240x150+520+160",
+                                                "-format", "%k %#", "info:"], env=env, timeout=5)
+                count, signature = data.split()
+                return signature if int(count) > 500 else None
+
+            wait_for_frame(frame)
+            yield keys, frame
+        finally:
+            app.terminate()
+            app.wait(timeout=5)
+    finally:
+        display.terminate()
+        display.wait(timeout=5)
+
+
+def wait_for_frame(frame, previous=None):
+    for _ in range(100):
+        current = frame()
+        if current and current != previous:
+            return current
+        time.sleep(0.1)
+    pytest.fail("No new video frame appeared in the native window")
+
+
+def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(desk, media, tmp_path):
+    session = use_media(media, desk.root)
+    playlist = session / "index.m3u8"
+    playlist.write_text(playlist.read_text().replace("#EXT-X-ENDLIST", ""))
+    (desk.root / ".live").write_text(session.name)
+    with clipper(desk, tmp_path) as (keys, frame):
+        keys("l", "l", "l")
+        time.sleep(0.5)
+        edge = frame()
+        keys("j")
+        wait_for_frame(frame, edge)
+
+
+def test_clip_from_second_part(desk, media, tmp_path):
+    use_media(media, desk.root, splits=(1,))
+    CombatLog(desk.logs, T0 - 5).kill(T0 + 10, foe("Vexen")).write()
+    with clipper(desk, tmp_path) as (keys, frame):
+        keys("Right", "Right", "i", "l", "o")
+        keys("p")
+        first = wait_for_frame(frame)
+        wait_for_frame(frame, first)
+        keys("space", "ctrl+Return")
+        for _ in range(100):
+            if list(desk.inbox.glob("*.json")):
+                break
+            time.sleep(0.1)
+    [sidecar] = desk.inbox.glob("*.json")
+    meta = json.loads(sidecar.read_text())
+    assert meta["part"] == 1
+    assert meta["start"] == pytest.approx(2, abs=0.1)
+    assert meta["end"] == pytest.approx(12, abs=0.1)
+    assert meta["session_time"] == pytest.approx(8, abs=0.1)
+    [event] = meta["events"]
+    assert event["who"] == "Vexen"
+    clip = sidecar.with_suffix(".mp4")
+    probe = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                       "stream=codec_type:format=duration", "-of", "json", str(clip)]))
+    assert {s["codec_type"] for s in probe["streams"]} == {"video", "audio"}
+    duration = float(probe["format"]["duration"])
+    assert 9.9 <= duration <= 11.1
+    assert event["t"] == pytest.approx(duration - 8, abs=0.15)
+    assert desk.get("/api/state").json()["clips"][0]["file"] == clip.name
