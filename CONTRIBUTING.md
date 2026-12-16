@@ -44,3 +44,33 @@ reasons. The recorder tests use a stand-in. For desktop changes, follow the
 For a bug fix, add a test that fails on the original behavior. In your pull
 request, link the issue, describe what changes for players, and list the
 checks you ran. Mention anything you could not test.
+
+## Build the Arch package
+
+On a current Arch Linux x86_64 system, install the build tools and libraries.
+
+```sh
+sudo pacman -Syu --needed base-devel git python uv rustup clang pkgconf mpv \
+  libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader fontconfig glib2 \
+  ffmpeg xdg-utils
+```
+
+As a regular user, run these commands from the repository root.
+Rustup reads the pinned toolchain from `native/rust-toolchain.toml`.
+The build needs network access to fetch the locked dependencies.
+
+```sh
+(cd native && rustup toolchain install --no-self-update)
+bash packaging/arch/build dist/arch
+(cd dist/arch && sha256sum --strict --check SHA256SUMS)
+```
+
+Use a new or empty output directory for each build. The builder packages
+the committed files at HEAD. To check a release, append its existing tag
+to the build command, for example `bash packaging/arch/build dist/tag v0.2.0`.
+The tag must point to HEAD and match the version in pyproject.toml.
+
+To rebuild from a bundle, extract it into a fresh directory, verify the checksums,
+and run `makepkg` beside the supplied PKGBUILD and source archive. See the
+[installation guide](packaging/arch/INSTALL.md) for a sample export, rollback
+and removal. Keep the whole bundle so the source and build recipe stay together.
