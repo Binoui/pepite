@@ -59,7 +59,34 @@
         <div class="t" id="openTitle"></div>
         <div class="m" id="openMeta"></div>
         <button class="b quiet unkeep" id="unkeep" type="button" hidden>Let it go</button>
+        <button class="b unkeep" id="syncLog" type="button" aria-expanded="false" aria-controls="logPanel" hidden>Sync WoW log</button>
         <button class="b quiet unkeep" id="removeImport" type="button" hidden>Remove copy</button>
+        <div id="logError" role="alert"></div>
+      </div>
+      <div id="logPanel" hidden>
+        <div id="logLinked" hidden>
+          <div id="logAnchor"></div>
+          <div class="cgroup">
+            <button type="button" class="b" id="logEarlier">−0.1 s</button>
+            <button type="button" class="b" id="logLater">+0.1 s</button>
+            <button type="button" class="b quiet" id="logDetach">Detach log</button>
+          </div>
+          Check a marker near the end. Adjustments shift all markers equally and cannot fix drift.
+        </div>
+        <div>Pause on a kill or interrupt, then pick the same event in your combat log.</div>
+        <div class="cgroup">
+          <input type="file" id="logFile" accept=".txt" hidden>
+          <button type="button" class="b" id="chooseLog">Choose log</button>
+          <span>.txt · up to 64 MiB</span>
+        </div>
+        <div id="logStatus" role="status"></div>
+        <div id="logPreview" hidden>
+          <select id="logEvent" aria-label="Matching combat event"></select>
+          <div>If the log changes, choose the file again.</div>
+          <div id="logFrame"></div>
+          <button type="button" class="b go" id="logMatch">Match to paused frame</button>
+        </div>
+        <div>Matching saves parsed events, including player names, in the local import folder. Names may appear in exported JSON.</div>
       </div>
       <div class="savedClip" id="savedClip" hidden>
         <span></span><button class="b" id="editSaved">Open in Studio</button>

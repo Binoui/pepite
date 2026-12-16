@@ -22,7 +22,7 @@ export const s = {
   list: { sessions: [], clips: [], projects: [], live: '' },
   games: null,                 // /api/games, once: every game's title and tables, by id
   game: null,                  // the open part's game, as events.js tablesOf makes it ready to draw from
-  cur: null,                   // the open part: { name, part }
+  cur: null,
   info: null,                  // /api/part for it: url, first, starts[], duration, live, offset, t0
   dur: 0,                      // its known length (grows while it records)
   view: { a: 0, b: 0 },        // the window of the strip
@@ -37,6 +37,7 @@ export const s = {
   exporting: '',               // what the export is doing, while there is one
   keeping: '',                 // what keeping a range is doing, while there is one
   removing: false,
+  syncing: false,
 };
 
 // topics that move things along the strip
@@ -52,8 +53,8 @@ export const span = () => Math.max(0.001, s.view.b - s.view.a);
 export const toPct = t => (t - s.view.a) / span() * 100;
 export const isZoomed = () => !!s.dur && (s.view.a > 0.01 || s.view.b < s.dur - 0.5);
 export const hasClip = () => s.sel.a != null && s.sel.b != null;
-export const isImported = () => s.game?.id === 'imported';
-export const isBusy = () => !!(s.exporting || s.keeping || s.removing);
+export const isImported = () => !!s.cur?.imported;
+export const isBusy = () => !!(s.exporting || s.keeping || s.removing || s.syncing);
 
 // wall-clock time of a moment of the open part (what the game's clock showed), or elapsed time without t0
 export const clockAt = (t, sec = true) => {

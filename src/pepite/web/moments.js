@@ -4,7 +4,7 @@
 import { clipMoment, gotoMoment, zoomToSpan } from './actions.js';
 import { $ } from './dom.js';
 import { currentMoment, dot, evText } from './events.js';
-import { esc, fmtLen, plural } from './format.js';
+import { esc, fmt, fmtLen, plural } from './format.js';
 import { v } from './player.js';
 import { s, clockAt, emit, isImported, on, pieceAt, savedClips, thumbUrl } from './state.js';
 
@@ -70,16 +70,16 @@ function list() {
   const isSaved = e => saved.some(b => b.a - 1 <= e.t && e.t <= b.b + 1);
   s.shown = s.events.filter(e => picked.includes(e.kind) && e.t <= s.dur + 1);
   $('momentHint').hidden = !s.shown.length;
-  const sig = JSON.stringify([s.cur, s.shown.map(e => [e.t, e.kind, e.text, isSaved(e)])]);
+  const sig = JSON.stringify([s.cur, s.info?.sync?.revision, s.shown.map(e => [e.t, e.kind, e.text, isSaved(e)])]);
   if (s.shown.length && sig === drawn) return;
   drawn = sig;
   const focused = box.contains(document.activeElement) && document.activeElement.dataset.key;
   thumbs.disconnect();
   box.innerHTML = '';
   current = -2;
-  if (isImported()) {
-    box.innerHTML = `<div class="empty">Imported recordings have no combat marks.
-      Scrub the strip and press <kbd>I</kbd> at the start of your clip and <kbd>O</kbd> at the end.
+  if (isImported() && !s.info?.sync) {
+    box.innerHTML = `<div class="empty syncHint">To add WoW moments, pause on a kill and choose Sync WoW log.</div>
+      <div class="empty">To trim manually, press <kbd>I</kbd> at the start of your clip and <kbd>O</kbd> at the end.
       Press <kbd>P</kbd> to preview, then choose Export clip.</div>`;
     return;
   }
@@ -101,7 +101,8 @@ function list() {
     }
     const wrap = document.createElement('div');
     wrap.className = 'mitem';
-    const r = document.createElement('button'), k = pieceAt(e.t), label = evText(e, true), at = clockAt(e.t);
+    const r = document.createElement('button'), k = pieceAt(e.t), label = evText(e, true);
+    const at = s.info?.sync ? fmt(e.t) : clockAt(e.t);
     r.className = 'mrow'; r.type = 'button'; r.dataset.i = i; r.dataset.key = `m:${e.kind}:${e.t}`;
     r.innerHTML = `<img alt="" src="${BLANK}"><span>` +
       `<span class="mt">${at}</span><span class="mx">${dot(s.game.kinds.get(e.kind), e.multi)}${esc(label)}</span>` +

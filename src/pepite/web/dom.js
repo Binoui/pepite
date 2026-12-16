@@ -13,6 +13,8 @@ export function toast(text, err) {
 // a line over the video, where you are looking after a jump
 export function caption(text) {
   const c = $('cap');
-  c.textContent = text; c.classList.add('show');
-  clearTimeout(captionTimer); captionTimer = setTimeout(() => c.classList.remove('show'), 4000);
+  clearTimeout(captionTimer);
+  c.textContent = text;
+  c.classList.toggle('show', !!text);
+  if (text) captionTimer = setTimeout(() => c.classList.remove('show'), 4000);
 }
