@@ -128,7 +128,6 @@ export async function keepRange() {
     busyKeep('Keeping…');
     const r = await api.keepRange({ name: want.name, part: want.part, start: a, end: b });
     toast(`Kept ${fmtSpan(r.duration)}`);
-    if ((r.mode ?? 'fast') !== clip.mode) throw new Error('Unexpected export mode. Check the clip before sharing and restart Pépite.');
     if (s.cur !== want) return await refreshList();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     pushSel(); s.sel = { a: null, b: null };
