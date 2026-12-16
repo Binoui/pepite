@@ -37,7 +37,7 @@ def clipper(desk, tmp_path, *, video=True):
             subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
 
             def frame():
-                data = subprocess.check_output(["magick", "import", "-window", window, "-crop", "240x150+520+160",
+                data = subprocess.check_output(["magick", "import", "-window", window, "-crop", "480x270+550+160",
                                                 "-format", "%k %#", "info:"], env=env, timeout=5)
                 count, signature = data.split()
                 return signature if int(count) > 500 else None
