@@ -1,11 +1,11 @@
 # Pépite
 
-Pépite records World of Warcraft in the background on Linux (Hyprland).
+Pépite is a local World of Warcraft clip editor for Linux.
 Find a play in a recording, save a clip, and use one or more clips in a Studio project.
-You can clip, watch, and organize videos without an AI account.
+You can [try a sample](#try-a-sample) without WoW or a recorder.
 
-- While a supported game runs, `gpu-screen-recorder` records the screen and the game's sound into 6 s HLS pieces.
-  Nothing to start or stop; a crash loses at most the last few seconds.
+- If you enable background recording, `gpu-screen-recorder` records the screen and the game's sound
+  in 6 s HLS pieces while a supported game runs.
 - The oldest sessions are deleted once the folder passes a size cap (120 GB by default).
 - Keep any range of a session (`K`) as a hardlinked session that rotation never deletes until you let it go.
 - **Alt+F10** opens Pépite on the last 30 s. **Alt+F12** tags the moment right after a play.
@@ -15,24 +15,46 @@ You can clip, watch, and organize videos without an AI account.
 - The Python service uses the standard library and listens on 127.0.0.1 only.
   The web app needs no build step. Linux users can also try the [native app](#native-clipper).
 
-## Needs
-
-Hyprland, `gpu-screen-recorder`, `ffmpeg`, `uv`, `libnotify`, systemd user session.
-On Omarchy / Arch:
-
-```bash
-sudo pacman -S --needed ffmpeg uv libnotify
-yay -S gpu-screen-recorder      # AUR
-```
-
 ## Install
 
+Install FFmpeg with `ffprobe` and `uv`. On Arch Linux, run
+
 ```bash
+sudo pacman -S --needed ffmpeg uv
 uv tool install git+https://github.com/Binoui/pepite
+```
+
+This puts `pepite` in `~/.local/bin`. Run `pepite open` for the web editor or
+install the [native Clipper](#native-clipper) and run `pepite desktop`.
+Both commands reuse the local Pépite service or start it through your systemd user session.
+Opening either editor leaves the recorder alone.
+
+## Try a sample
+
+Install the [native Clipper](#native-clipper) and FFmpeg with the `libx264` encoder. Then run
+
+```bash
+pepite desktop --sample
+```
+
+Pépite generates a short video and a synthetic WoW combat log. Choose **Clip** beside
+the double kill. Press **P** to preview the cut and **Ctrl+Enter** to export it.
+The MP4 and JSON stay in the `sample` folder under your export folder, normally
+`~/Videos/pepite/sample`. Run the sample command again to see those clips in its Library.
+Closing the window removes the temporary recording and log. The sample uses its own
+local server and needs no systemd session or Hyprland.
+
+## Set up background recording
+
+Recording requires Hyprland and a systemd user session. On Arch Linux, install
+
+```bash
+sudo pacman -S --needed libnotify
+yay -S gpu-screen-recorder      # AUR
 mkdir -p ~/Videos/wow-sessions
 ```
 
-That puts a `pepite` command in `~/.local/bin`. Add to `~/.config/hypr/hyprland.conf`
+Add these lines to `~/.config/hypr/hyprland.conf`
 (on Omarchy, `bindings.conf` and `autostart.conf` work too):
 
 ```ini
@@ -46,8 +68,8 @@ bind = ALT, F11, exec, ~/.local/bin/pepite split
 bind = ALT, F12, exec, ~/.local/bin/pepite tag
 ```
 
-Reload Hyprland (or log out and back in), start WoW, and turn on combat logging in game (`/combatlog`)
-if you want the timeline lanes.
+Log out and back in to run the autostart command. Start WoW and use `/combatlog`
+in game if you want the timeline lanes.
 
 ## Clip a WoW moment
 
@@ -83,7 +105,7 @@ The recorder keeps running.
 PATH="$PWD/native/target/release:$PATH" uv run pepite desktop
 ```
 
-`pepite desktop` starts the usual services if needed. If the current service is already running,
+If the current service is already running,
 open `native/target/release/pepite-desktop` directly with the same `PEPITE_PORT`.
 To keep the binary on your path, run `(cd native && cargo install --locked --path .)`
 and include Cargo's bin directory in `PATH`. **Alt+F10** still opens the web Clipper.
@@ -163,12 +185,14 @@ To use a custom `PEPITE_CS2_PORT`, set the same value for setup and the recorder
 
 ```bash
 uv tool install --reinstall git+https://github.com/Binoui/pepite
-systemctl --user stop pepite pepite-recorder   # they come back on the next Alt+F10 or login
+systemctl --user stop pepite pepite-recorder
 ```
+
+Run `pepite autostart` to resume background recording, or open either editor to start only the editor service.
 
 Coming from **clipdesk** (the name before 0.2): install as above, then change `clipdesk` to `pepite` in your
 Hyprland lines and `CLIPDESK_` to `PEPITE_` in your settings. Until you do, the old command and the old
-settings still work, and the first `pepite` command stops the old `clipdesk` and `wow-recorder` services.
+settings still work. Run `pepite autostart` to replace the old `clipdesk` and `wow-recorder` services.
 Your sessions and clips stay where they are (`~/Videos/clipdesk` is still used if it exists).
 
 Coming from the version that was a git clone with `recorder.sh`: install as above, change the four
@@ -183,7 +207,7 @@ variable is passed on to both background services.
 
 | Variable | Default | What |
 | --- | --- | --- |
-| `PEPITE_DIR` | `/mnt/storage/wow-sessions` | where sessions are recorded, **set this** |
+| `PEPITE_DIR` | `~/Videos/wow-sessions` | recording folder. Pépite keeps using `/mnt/storage/wow-sessions` if it already exists |
 | `PEPITE_INBOX` | `~/Videos/pepite` | where exported clips and projects go |
 | `PEPITE_T3_PROJECT` | unset | optional T3 Code project path or ID for direct handoff |
 | `PEPITE_WOW` | a Steam/Proton prefix path | your WoW install folder, for the combat logs (**set this**) |
@@ -237,6 +261,7 @@ native/src/
   player.rs         libmpv playback on a worker thread
 src/pepite/
   cli.py            the pepite command: hotkeys, autostart, the two services
+  sample.py         a synthetic WoW recording and a private server for the native Clipper
   config.py         every setting, read once from the environment
   store.py          the sessions folder: pieces, parts, splits, tags, pruning (its layout is at the top)
   clock.py          the time bases: wall clock, session, part, clip

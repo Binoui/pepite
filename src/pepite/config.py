@@ -4,16 +4,15 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-_AUTHOR_INBOX = Path.home() / "Documents/projects/wow-videos/inbox"
-_AUTHOR_WOW = (Path.home() / ".local/share/Steam/steamapps/compatdata/3603117959/pfx/drive_c"
-               / "Program Files (x86)/World of Warcraft")
+_WOW_PREFIX = (".local/share/Steam/steamapps/compatdata/3603117959/pfx/drive_c/"
+               "Program Files (x86)/World of Warcraft")
 
 
-def _default_inbox() -> Path:
-    if _AUTHOR_INBOX.is_dir():
-        return _AUTHOR_INBOX
-    old = Path.home() / "Videos/clipdesk"  # the default before the rename
-    return old if old.is_dir() else Path.home() / "Videos/pepite"
+def _default_inbox(home: Path) -> Path:
+    for folder in ("Documents/projects/wow-videos/inbox", "Videos/clipdesk"):
+        if (home / folder).is_dir():
+            return home / folder
+    return home / "Videos/pepite"
 
 
 @dataclass(frozen=True)
@@ -40,14 +39,18 @@ class Config:
             return env.get(f"PEPITE_{name}", env.get(f"CLIPDESK_{name}", default))
 
         home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+        sessions = get("DIR")
+        if sessions is None:
+            old = Path("/mnt/storage/wow-sessions")
+            sessions = old if old.is_dir() else home / "Videos/wow-sessions"
         try:
             cs2_port = int(get("CS2_PORT") or "8766")
         except ValueError:
             cs2_port = None
         return cls(
-            sessions=Path(get("DIR", "/mnt/storage/wow-sessions")),
-            inbox=Path(get("INBOX", _default_inbox())),
-            wow=Path(get("WOW", _AUTHOR_WOW)),
+            sessions=Path(sessions),
+            inbox=Path(get("INBOX", _default_inbox(home))),
+            wow=Path(get("WOW", home / _WOW_PREFIX)),
             port=int(get("PORT", "8765")),
             cap=int(float(get("CAP_GB", "120")) * 1024 ** 3),
             proc=get("PROC"),

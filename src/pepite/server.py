@@ -281,6 +281,11 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
 
-def serve(desk: Desk) -> None:
+def make_server(desk: Desk) -> ThreadingHTTPServer:
     handler = type("Handler", (Handler,), {"desk": desk})
-    ThreadingHTTPServer(("127.0.0.1", desk.cfg.port), handler).serve_forever()
+    return ThreadingHTTPServer(("127.0.0.1", desk.cfg.port), handler)
+
+
+def serve(desk: Desk) -> None:
+    with make_server(desk) as server:
+        server.serve_forever()

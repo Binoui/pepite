@@ -8,6 +8,7 @@
   --tint: #292319;
 }
 .workspace a { text-decoration: none; color: inherit; }
+.workspace .empty a { color: var(--accent); text-decoration: underline; }
 .workspace button, .workspace a, .workspace input[type=checkbox], .workspace select { cursor: pointer; }
 .workspace button.b, .savedClip .b { font-size: 13px; padding: 9px 14px; }
 .workspace .mast button.go, .workspace button.go, .workspace button.go kbd { color: var(--accent-ink); }

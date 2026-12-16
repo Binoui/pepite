@@ -278,13 +278,9 @@ def test_disk_room_before_each_session_is_deleted(desk):
     assert room == {old.name: 250_000 - used, new.name: 250_000 - used + folder_size(old)}
 
 
-def test_desktop_shortcut_opens_quick_clipper(monkeypatch):
-    from pepite import cli
-
-    opened = []
-    monkeypatch.setenv("PEPITE_PORT", "23456")
-    monkeypatch.setattr(cli, "ensure", lambda cfg: None)
-    monkeypatch.setattr(cli.sys, "argv", ["pepite", "open"])
-    monkeypatch.setattr(cli.subprocess, "run", opened.append)
-    cli.main()
-    assert opened == [["xdg-open", "http://127.0.0.1:23456/#quick"]]
+def test_desktop_shortcut_opens_quick_clipper(desk, fakes, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    fakes("xdg-open", '#!/bin/sh\necho "$@"\n')
+    desk.start()
+    opened = desk.run([sys.executable, "-m", "pepite", "open"])
+    assert opened.strip() == f"http://127.0.0.1:{desk.port}/#quick"
