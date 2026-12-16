@@ -4,14 +4,15 @@ import subprocess
 from pathlib import Path
 
 _QUIET = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+MP4_INPUT = ["-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0"]
 _durations: dict[tuple[str, int], float | None] = {}
 
 
 def duration(p: Path) -> float | None:
     key = (str(p), p.stat().st_size)
     if key not in _durations:
-        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)],
-                           capture_output=True, text=True)
+        r = subprocess.run(["ffprobe", "-v", "error", *MP4_INPUT, "-show_entries", "format=duration",
+                            "-of", "csv=p=0", str(p)], capture_output=True, text=True)
         try:
             _durations[key] = float(r.stdout.strip())
         except ValueError:
@@ -31,7 +32,7 @@ def still(source: list[str], out: Path) -> None:
 
 def cut(src: Path, start: float, length: float, dst: Path) -> None:
     """Stream-copy `length` seconds of src from `start`. The copy begins on the keyframe before `start`."""
-    r = subprocess.run([*_QUIET, "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{length:.3f}", "-map", "0",
+    r = subprocess.run([*_QUIET, "-ss", f"{start:.3f}", *MP4_INPUT, "-i", str(src), "-t", f"{length:.3f}", "-map", "0",
                         "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(dst)],
                        capture_output=True, text=True)
     if r.returncode != 0 or not dst.exists() or not dst.stat().st_size:
