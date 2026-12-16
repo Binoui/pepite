@@ -35,7 +35,7 @@ def frame_numbers(path):
 
 
 @pytest.mark.parametrize(("start", "end", "frames"), [
-    (1.02, 2, range(31, 60)), (1.00001, 2.001, range(31, 61)),
+    (1.02, 2, range(31, 60)), (1.00001, 2.001, range(31, 61)), (2.116, 3.911, range(64, 118)),
 ])
 def test_exact_keeps_only_frames_inside_fractional_marks(source, tmp_path, start, end, frames):
     path, _ = source

@@ -1,5 +1,6 @@
 """What the page can ask for, as plain data. server.py puts HTTP around it."""
 
+import threading
 import time
 from dataclasses import asdict
 
@@ -29,6 +30,7 @@ class Desk:
         self.handoff = Handoff(self.studio, self.inbox, cfg.t3_project)
         self.timelines = {game_id: Timelines(game, cfg) for game_id, game in GAMES.items()}
         self.empty_timeline = Timelines()
+        self.preview_slots = threading.BoundedSemaphore(2)
 
     def session(self, name: str) -> Session:
         return self.imports.get(name) if IMPORT.fullmatch(name) else self.store.get(name)
@@ -124,7 +126,12 @@ class Desk:
 
     def preview(self, name: str, index: int, start: float, end: float) -> dict:
         s = self.session(name)
-        return asdict(export.preview(s, s.part(index), export.Range(start, end)))
+        if not self.preview_slots.acquire(blocking=False):
+            raise RuntimeError("Other previews are still running. Try again in a moment.")
+        try:
+            return asdict(export.preview(s, s.part(index), export.Range(start, end)))
+        finally:
+            self.preview_slots.release()
 
     def export(self, name: str, index: int, start: float, end: float, label: str, note: str,
                mode: export.Mode = export.Mode.FAST) -> dict:
