@@ -40,12 +40,16 @@ class Config:
             return env.get(f"PEPITE_{name}", env.get(f"CLIPDESK_{name}", default))
 
         home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+        sessions = get("DIR")
+        if sessions is None:
+            old = Path("/mnt/storage/wow-sessions")
+            sessions = old if old.is_dir() else home / "Videos/wow-sessions"
         try:
             cs2_port = int(get("CS2_PORT") or "8766")
         except ValueError:
             cs2_port = None
         return cls(
-            sessions=Path(get("DIR", "/mnt/storage/wow-sessions")),
+            sessions=Path(sessions),
             inbox=Path(get("INBOX", _default_inbox())),
             wow=Path(get("WOW", _AUTHOR_WOW)),
             port=int(get("PORT", "8765")),

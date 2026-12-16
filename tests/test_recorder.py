@@ -309,6 +309,17 @@ def test_settings_from_before_the_rename_still_count():
     assert Config.from_env({"CLIPDESK_DIR": "/old", "PEPITE_DIR": "/new"}).sessions == Path("/new")
 
 
+def test_default_sessions_follow_home_unless_the_old_folder_exists(tmp_path, monkeypatch):
+    legacy = Path("/mnt/storage/wow-sessions")
+    monkeypatch.setattr(Path, "is_dir", lambda path: False)
+    env = {"HOME": str(tmp_path)}
+    assert Config.from_env(env).sessions == tmp_path / "Videos/wow-sessions"
+
+    monkeypatch.setattr(Path, "is_dir", lambda path: path == legacy)
+    assert Config.from_env(env).sessions == legacy
+    assert Config.from_env({**env, "CLIPDESK_DIR": "/old"}).sessions == Path("/old")
+
+
 def test_finalize_drops_an_old_unfinished_keep_but_not_one_being_built(tmp_path):
     store = Store(tmp_path)
     old, fresh = tmp_path / ".keep-old", tmp_path / ".keep-fresh"
