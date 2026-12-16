@@ -2,13 +2,12 @@ import json
 import os
 import subprocess
 import time
-import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-from conftest import T0, CombatLog, foe, needs_ffmpeg, use_media
+from conftest import T0, CombatLog, foe, needs_ffmpeg, upload, use_media
 
 BINARY = os.environ.get("PEPITE_DESKTOP")
 pytestmark = [needs_ffmpeg, pytest.mark.skipif(not BINARY, reason="set PEPITE_DESKTOP to test the native Clipper")]
@@ -112,14 +111,20 @@ def test_clip_from_second_part(desk, media, tmp_path):
     assert desk.get("/api/state").json()["clips"][0]["file"] == clip.name
 
 
-def test_clip_from_import_after_restart(desk, media, tmp_path):
+@pytest.mark.parametrize("paired", [False, True])
+def test_clip_from_import_after_restart(desk, media, tmp_path, paired):
     desk.start()
-    request = urllib.request.Request(
-        f"http://127.0.0.1:{desk.port}/api/import", (media / "old.mp4").read_bytes(),
-        {"Content-Type": "application/octet-stream", "X-Pepite-Filename": "Raid%20night.mp4"},
-    )
-    with urllib.request.urlopen(request, timeout=10) as response:
-        name = json.load(response)["name"]
+    name = upload(desk, "import", (media / "old.mp4").read_bytes(),
+                  **{"X-Pepite-Filename": "Raid%20night.mp4"}).json()["name"]
+    if paired:
+        log = (Path(__file__).parent / "fixtures" / "wow-v22.txt").read_bytes()
+        preview = upload(desk, f"log-preview/{name}", log).json()
+        ash = next(event for event in preview["anchors"] if "Ash" in event["text"])
+        attached = upload(desk, f"log-attach/{name}", log, **{
+            "X-Pepite-Sha256": preview["sha256"], "X-Pepite-Index": str(ash["index"]),
+            "X-Pepite-Time": "2.5", "X-Pepite-Revision": "none",
+        })
+        assert attached.status == 200, attached.body
     desk.stop()
 
     with clipper(desk, tmp_path) as (keys, _):
@@ -129,7 +134,17 @@ def test_clip_from_import_after_restart(desk, media, tmp_path):
     meta = json.loads(sidecar.read_text())
     assert meta["session"] == name
     assert (meta["start"], meta["end"]) == pytest.approx((2, 12), abs=0.1)
-    assert meta["events"] == []
+    if paired:
+        first, second = meta["events"]
+        assert (first["who"], second["who"]) == ("Ash", "Ember")
+        assert second["multi"] == 2
+        duration = float(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+            str(sidecar.with_suffix(".mp4")),
+        ]))
+        assert (first["t"], second["t"]) == pytest.approx((duration - 9.5, duration - 3.5), abs=0.15)
+    else:
+        assert meta["events"] == []
     assert sidecar.with_suffix(".mp4").stat().st_size > 0
 
 
