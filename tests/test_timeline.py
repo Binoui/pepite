@@ -167,3 +167,13 @@ def test_summary_of_open_world_play_names_the_zones(desk):
     log.write()
     summary = desk.get("/api/state").json()["sessions"][0]["parts"][0]["summary"]
     assert summary["places"] == [{"name": "Tanaris", "n": 1}, {"name": "Feralas", "n": 1}]
+
+
+def test_repeated_invalid_timestamps_do_not_borrow_the_last_valid_time(desk):
+    make_session(desk.root)
+    log = CombatLog(desk.logs, T0).kill(T0 + 1, foe("Ash")).kill(T0 + 4, foe("Ember")).write()
+    header, first, last = log.read_text().splitlines(keepends=True)
+    invalid = "99/99/2026 " + first.split(" ", 1)[1]
+    log.write_text(header + invalid * 2 + last)
+    tl = desk.get(f"/api/timeline?name={NAME}&part=0").json()
+    assert tl["moments"] == [{"t": 4.0, "kind": "kill", "text": "Killed Ember"}]

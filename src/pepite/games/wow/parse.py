@@ -84,8 +84,8 @@ class Log:
         i = stamp.rfind(b".")
         head = stamp[:i]
         if head != self._head:
-            self._head = head
             self._base = datetime.strptime(head.decode(), "%m/%d/%Y %H:%M:%S").timestamp()
+            self._head = head
         frac = stamp[i + 1:]
         return self._base + int(frac) / 10 ** len(frac)
 
