@@ -314,6 +314,7 @@ def test_default_sessions_follow_home_unless_the_old_folder_exists(tmp_path, mon
     monkeypatch.setattr(Path, "is_dir", lambda path: False)
     env = {"HOME": str(tmp_path)}
     assert Config.from_env(env).sessions == tmp_path / "Videos/wow-sessions"
+    assert Config.from_env(env).inbox == tmp_path / "Videos/pepite"
 
     monkeypatch.setattr(Path, "is_dir", lambda path: path == legacy)
     assert Config.from_env(env).sessions == legacy
