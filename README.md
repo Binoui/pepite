@@ -17,7 +17,7 @@ You can [open your own recording](#open-a-recording) or [try a sample](#try-a-sa
 
 ## Install
 
-Install FFmpeg with `ffprobe` and `uv`. On Arch Linux, run
+Install `uv` and FFmpeg with `ffprobe`, `libx264` and AAC support. On Arch Linux, run
 
 ```bash
 sudo pacman -S --needed ffmpeg uv
@@ -127,6 +127,21 @@ of the live recording or the most recent available session.
 Without a combat log, use **I** and **O** to set the start and end. Press **B** for the last 30 seconds
 before the playhead. Press **Ctrl+Z** to undo a cut.
 
+### Choose how to export
+
+Both editors start with **Exact cut**. Pépite re-encodes the selected frames as
+H.264 and any audio as AAC. This takes longer. Use it when footage outside
+the marks must stay out of the MP4.
+
+**Fast copy** keeps the original streams. It can start at an earlier keyframe
+and include frames or audio after the end mark. Press **P** to preview the
+extra footage without moving your marks. Switch back to **Exact cut** if you
+want to exclude it.
+
+After export, choose **Show in folder** to select the MP4. This needs `gdbus`
+and a file manager that supports `org.freedesktop.FileManager1`. Notes and
+combat events stay in the local JSON file. Share just the MP4 to leave them out.
+
 ## Native Clipper
 
 The optional Rust app uses GPUI for the window and libmpv for playback on Wayland or X11.
@@ -152,9 +167,10 @@ To keep the binary on your path, run `(cd native && cargo install --locked --pat
 and include Cargo's bin directory in `PATH`. **Alt+F10** still opens the web Clipper.
 
 Select a recording part. Click a moment to watch it or **Clip** to select a range.
-Drag the gold handles or press **I** and **O**. Press **P** to preview and **Ctrl+Enter**
-to export. The 960 × 540 preview uses software rendering. Export copies the original streams
-from the previous keyframe, so the saved MP4 can start slightly earlier.
+Drag the gold handles or press **I** and **O**. Choose **E** for Exact cut or **F** for
+Fast copy. Press **P** to preview and **Ctrl+Enter** to export. Press **S** to show the
+saved clip in its folder. The 960 × 540 preview uses software rendering. Both
+[export modes](#choose-how-to-export) use the source resolution.
 
 Use **Space** to play or pause, **←** and **→** to move one second, and **J** and **L**
 to move ten. **N** and **Shift+N** jump between moments. **Z** zooms to a minute.
@@ -311,7 +327,7 @@ src/pepite/
   clock.py          the time bases: wall clock, session, part, clip
   recorder.py       starts and stops gpu-screen-recorder with the game
   timeline.py       the game's events lined up with a recording
-  export.py         cutting a clip (ffmpeg stream copy, no re-encode) and its .json
+  export.py         cutting a clip, timing its events and writing its .json
   studio.py         project files and version discovery
   montage.py        source checks and FFmpeg montage export
   handoff.py        edit prompts, request history, and optional T3 handoff
