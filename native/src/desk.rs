@@ -319,10 +319,8 @@ impl Desk {
         Ok(result.file)
     }
 
-    pub fn export(&self, selection: &Selection, label: &str) -> Result<Clip> {
-        let mut body = selection.body();
-        body["label"] = label.into();
-        let clip: Clip = self.post("/api/export", body)?;
+    pub fn export(&self, selection: &Selection) -> Result<Clip> {
+        let clip: Clip = self.post("/api/export", selection.body())?;
         ensure!(
             clip.mode == selection.mode,
             "Unexpected export mode. Check the clip before sharing and restart Pépite."

@@ -366,18 +366,11 @@ impl Clipper {
             cx.notify();
             return;
         }
-        let cut = selection.cut;
-        let label = review
-            .selected
-            .map(|i| &review.moments[i])
-            .filter(|m| (cut.start()..=cut.end()).contains(&m.t))
-            .map(|m| m.text.clone())
-            .unwrap_or_default();
         self.refreshing = None;
         review.player.send(Command::Pause);
         self.notice = Notice::Saving;
         let desk = self.desk.clone();
-        let save = cx.background_spawn(async move { desk.export(&selection, &label) });
+        let save = cx.background_spawn(async move { desk.export(&selection) });
         cx.spawn(async move |this, cx| {
             let result = save.await;
             let _ = this.update(cx, |app, cx| {
