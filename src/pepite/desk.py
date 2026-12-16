@@ -1,5 +1,6 @@
 """What the page can ask for, as plain data. server.py puts HTTP around it."""
 
+import threading
 import time
 from dataclasses import asdict
 
@@ -29,6 +30,7 @@ class Desk:
         self.handoff = Handoff(self.studio, self.inbox, cfg.t3_project)
         self.timelines = {game_id: Timelines(game, cfg) for game_id, game in GAMES.items()}
         self.empty_timeline = Timelines()
+        self.preview_slots = threading.BoundedSemaphore(2)
 
     def session(self, name: str) -> Session:
         return self.imports.get(name) if IMPORT.fullmatch(name) else self.store.get(name)
@@ -73,7 +75,7 @@ class Desk:
             sessions.append(row)
         sessions.sort(key=lambda row: row["name"], reverse=True)
         return {"sessions": sessions, "clips": [self._clip(c) for c in self.inbox.clips()],
-                "projects": self.studio.projects(),
+                "projects": self.studio.projects(), "exact_cut": True,
                 "inbox": str(self.inbox.path), "live": live,
                 "disk": {"used": sum(sizes.values()), "kept": sum(sizes[n] for n in kept),
                          "cap": self.cfg.cap, "rate": rate}}
@@ -122,9 +124,20 @@ class Desk:
         index, offset = (part.index, part.offset) if part else (0, 0.0)
         return {"name": s.name, "part": index, "t": round(t - offset, 3), "count": len(s.tags())}
 
-    def export(self, name: str, index: int, start: float, end: float, label: str, note: str) -> dict:
+    def preview(self, name: str, index: int, start: float, end: float) -> dict:
         s = self.session(name)
-        return export.export(self.inbox, self._timeline_for(s.game), s, s.part(index), start, end, label, note)
+        if not self.preview_slots.acquire(blocking=False):
+            raise RuntimeError("Other previews are still running. Try again in a moment.")
+        try:
+            return asdict(export.preview(s, s.part(index), export.Range(start, end)))
+        finally:
+            self.preview_slots.release()
+
+    def export(self, name: str, index: int, start: float, end: float, label: str, note: str,
+               mode: export.Mode = export.Mode.FAST) -> dict:
+        s = self.session(name)
+        marks = export.Range(start, end)
+        return export.export(self.inbox, self._timeline_for(s.game), s, s.part(index), marks, label, note, mode)
 
     def keep(self, name: str, index: int, start: float, end: float) -> dict:
         s = self.store.get(name)
@@ -139,4 +152,4 @@ class Desk:
         return {"name": s.name, "kept": s.kept}
 
     def retag(self) -> None:
-        export.retag(self.inbox, self.store, self.timelines.get)
+        export.retag(self.inbox, self.session, self.timelines.get)

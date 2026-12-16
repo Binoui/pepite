@@ -15,6 +15,7 @@ from urllib.parse import unquote
 
 from . import montage
 from .desk import Desk
+from .ffmpeg import Mode
 from .games.wow.sync import MAX_LINE, Snapshot
 from .imports import IMPORT, SyncConflict
 from .store import NAME, NotFound
@@ -116,12 +117,33 @@ def tag(h, req):
     h.send_json(h.desk.tag())
 
 
+def _selection(req) -> tuple[str, int, float, float]:
+    name, index = req["name"], req.get("part", 0)
+    if not isinstance(name, str) or type(index) is not int:
+        raise ValueError("Choose a recording and part.")
+    start, end = req["start"], req["end"]
+    if any(type(t) not in (int, float) for t in (start, end)):
+        raise ValueError("Expected start and end times in seconds.")
+    return name, index, start, end
+
+
 def export(h, req):
-    start, end = float(req["start"]), float(req["end"])
-    if end - start < 0.5:
-        return h.send_json({"error": "the clip is shorter than half a second"}, 400)
-    h.send_json(h.desk.export(str(req.get("name", "")), int(req.get("part", 0)), start, end,
-                              str(req.get("label", "")), str(req.get("note", ""))))
+    try:
+        mode = Mode(req.get("mode", Mode.FAST))
+    except ValueError:
+        raise ValueError("Choose Exact cut or Fast copy.") from None
+    label, note = req.get("label", ""), req.get("note", "")
+    if not isinstance(label, str) or not isinstance(note, str):
+        raise ValueError("Expected a text label and note.")
+    note.encode("utf-8")
+    h.send_json(h.desk.export(*_selection(req), label, note, mode))
+
+
+@local_json
+def export_preview(h, req):
+    if req.get("mode") != Mode.FAST:
+        raise ValueError("Export preview requires Fast copy.")
+    h.send_json(h.desk.preview(*_selection(req)))
 
 
 def keep(h, req):
@@ -217,6 +239,14 @@ def remove_import(h, req):
 
 
 @local_json
+def show_in_folder(h, req):
+    if set(req) != {"file"}:
+        raise ValueError("Expected a clip filename.")
+    h.desk.inbox.show_in_folder(req["file"])
+    h.send_json({})
+
+
+@local_json
 def project(h, req):
     h.send_json(h.desk.studio.save(req))
 
@@ -264,6 +294,7 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("POST", r"/api/split", split),
     ("POST", r"/api/tag", tag),
     ("POST", r"/api/export", export),
+    ("POST", r"/api/export-preview", export_preview),
     ("POST", r"/api/keep", keep),
     ("POST", r"/api/unkeep", unkeep),
     ("POST", r"/api/import", import_recording),
@@ -272,6 +303,7 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("POST", rf"/api/log-attach/({IMPORT.pattern})", log_attach),
     ("POST", r"/api/log-adjust", log_adjust),
     ("POST", r"/api/log-detach", log_detach),
+    ("POST", r"/api/show-in-folder", show_in_folder),
     ("POST", r"/api/project", project),
     ("POST", r"/api/sources", sources),
     ("POST", r"/api/montage", save_montage),
