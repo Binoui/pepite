@@ -271,10 +271,6 @@ Rules that keep it small:
   sessions without one. `config.py` holds the game environment defaults.
 - Game-specific timeline behaviour and presentation live in `games/`. The page draws what each game declares.
 
-The web player includes [hls.js 1.5.17](https://github.com/video-dev/hls.js/tree/v1.5.17).
-Its [copyright notices](src/pepite/web/third_party/hls.js/LICENSE) and
-[Apache 2.0 license](src/pepite/web/third_party/hls.js/Apache-2.0.txt) ship with the player.
-
 ### Adding a game
 
 A game is a folder under `src/pepite/games/` and one entry in `GAMES`. The entry holds the process names
@@ -294,3 +290,12 @@ sentence may read fields specific to its kind, such as `who`. Emit each field th
 The `tag` kind is reserved for your tags. An undeclared kind makes `/api/timeline` fail.
 `GET /api/games` gives the page the tables. `GET /api/timeline` gives the page every declared lane in order
 with its text ready to display.
+
+## License
+
+Pépite's own code is available under the [MIT License](LICENSE).
+Third-party dependencies retain their own licenses.
+
+The web player includes [hls.js 1.5.17](https://github.com/video-dev/hls.js/tree/v1.5.17).
+Its [copyright notices](src/pepite/web/third_party/hls.js/LICENSE) and
+[Apache 2.0 license](src/pepite/web/third_party/hls.js/Apache-2.0.txt) ship with the player.
