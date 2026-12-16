@@ -36,6 +36,7 @@ export const s = {
   lastSaved: null,
   exporting: '',               // what the export is doing, while there is one
   keeping: '',                 // what keeping a range is doing, while there is one
+  removing: false,
 };
 
 // topics that move things along the strip
@@ -51,6 +52,8 @@ export const span = () => Math.max(0.001, s.view.b - s.view.a);
 export const toPct = t => (t - s.view.a) / span() * 100;
 export const isZoomed = () => !!s.dur && (s.view.a > 0.01 || s.view.b < s.dur - 0.5);
 export const hasClip = () => s.sel.a != null && s.sel.b != null;
+export const isImported = () => s.game?.id === 'imported';
+export const isBusy = () => !!(s.exporting || s.keeping || s.removing);
 
 // wall-clock time of a moment of the open part (what the game's clock showed), or elapsed time without t0
 export const clockAt = (t, sec = true) => {

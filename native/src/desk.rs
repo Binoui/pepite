@@ -10,15 +10,10 @@ pub struct Part {
     pub index: usize,
 }
 
-impl Part {
-    pub fn title(&self) -> String {
-        format!("{}   {}:{}:{}", &self.name[..10], &self.name[11..13], &self.name[14..16], &self.name[17..19])
-    }
-}
-
 #[derive(Clone)]
 pub struct Recording {
     pub part: Part,
+    pub title: String,
     pub game: String,
     pub place: Option<String>,
     pub duration: f64,
@@ -133,6 +128,7 @@ impl Desk {
         #[derive(Deserialize)]
         struct Session {
             name: String,
+            label: Option<String>,
             game: Game,
             parts: Vec<Row>,
         }
@@ -161,17 +157,17 @@ impl Desk {
         let mut recordings = Vec::new();
         for session in state.sessions {
             let name = &session.name;
-            let stamp = name.strip_suffix(".mp4").unwrap_or(name);
-            ensure!(
-                stamp.len() == 19 && stamp.bytes().all(|c| c.is_ascii_digit() || c == b'-' || c == b'_'),
-                "Invalid session name"
-            );
+            ensure!(session_name(name), "Invalid session name");
+            let title = session.label.unwrap_or_else(|| {
+                format!("{}   {}:{}:{}", &name[..10], &name[11..13], &name[14..16], &name[17..19])
+            });
             for row in session.parts.into_iter().rev() {
                 if row.duration <= 0. && !row.live {
                     continue;
                 }
                 recordings.push(Recording {
                     part: Part { name: name.clone(), index: row.part },
+                    title: title.clone(),
                     game: session.game.title.clone(),
                     place: row.summary.places.into_iter().next().map(|p| p.name),
                     duration: row.duration,
@@ -294,6 +290,21 @@ impl Desk {
     }
 }
 
+fn session_name(name: &str) -> bool {
+    let Some((stamp, suffix)) = name.split_at_checked(19) else { return false };
+    let valid_stamp = stamp
+        .bytes()
+        .zip(b"0000-00-00_00-00-00")
+        .all(|(byte, expected)| if *expected == b'0' { byte.is_ascii_digit() } else { byte == *expected });
+    valid_stamp
+        && match suffix {
+            "" | ".mp4" => true,
+            _ => suffix.strip_prefix('_').and_then(|s| s.strip_suffix(".mp4")).is_some_and(|id| {
+                id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            }),
+        }
+}
+
 fn clip_name(file: &str) -> bool {
     !file.starts_with('.')
         && file.ends_with(".mp4")
@@ -303,6 +314,24 @@ fn clip_name(file: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_session_ids_can_be_used_as_media_paths() {
+        let stamp = "2026-11-20_20-00-00";
+        let id = "0123456789abcdef0123456789abcdef";
+        assert!(session_name(stamp));
+        assert!(session_name(&format!("{stamp}.mp4")));
+        assert!(session_name(&format!("{stamp}_{id}.mp4")));
+        for suffix in [
+            "_raid.mp4",
+            "_../session.mp4",
+            "_bad?.mp4",
+            "_0123.mp4",
+            "_0123456789abcdef0123456789abcde/.mp4",
+        ] {
+            assert!(!session_name(&format!("{stamp}{suffix}")));
+        }
+    }
 
     #[test]
     fn moment_and_tag_use_different_windows_clamped_to_the_part() {

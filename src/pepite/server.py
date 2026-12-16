@@ -4,14 +4,17 @@ Every route is a line in ROUTES. Names in URLs are checked by the route's patter
 request can only reach session files, thumbnails, clips and the page's own files.
 """
 
+import errno
 import json
 import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 from . import montage
 from .desk import Desk
+from .imports import IMPORT
 from .store import NAME, NotFound
 from .studio import ConflictError
 
@@ -27,7 +30,12 @@ def local_json(fn):
     return fn
 
 
-def _check_local_json(h: "Handler") -> tuple[int, str] | None:
+def _check_local(h: "Handler", expected: str) -> tuple[int, str] | None:
+    for key in ("Host", "Origin", "Sec-Fetch-Site", "Content-Type", "Content-Length"):
+        if len(h.headers.get_all(key, [])) > 1:
+            return 400, f"duplicate {key}"
+    if "Transfer-Encoding" in h.headers:
+        return 400, "transfer encoding is not supported"
     port = h.server.server_port
     host = (h.headers.get("Host") or "").strip().lower()
     if host not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
@@ -39,8 +47,8 @@ def _check_local_json(h: "Handler") -> tuple[int, str] | None:
     if sec_fetch is not None and sec_fetch.strip().lower() != "same-origin":
         return 403, "forbidden cross-site request"
     ctype = (h.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
-    if ctype != "application/json":
-        return 415, "content-type must be application/json"
+    if ctype != expected:
+        return 415, f"content-type must be {expected}"
     return None
 
 
@@ -69,7 +77,7 @@ def timeline(h, q):
 
 
 def session_file(h, q, name):
-    h.send_file(h.desk.store.get(name).path)
+    h.send_file(h.desk.session(name).path)
 
 
 def playlist(h, q, name, index):
@@ -82,7 +90,7 @@ def piece(h, q, name, file):
 
 
 def thumb(h, q, name, n):
-    h.send_file(h.desk.store.get(name).thumb(int(n)), DAY)
+    h.send_file(h.desk.session(name).thumb(int(n)), DAY)
 
 
 def clip(h, q, file):
@@ -124,6 +132,24 @@ def unkeep(h, req):
     h.send_json(h.desk.unkeep(str(req.get("name", ""))))
 
 
+def import_recording(h, length):
+    names = h.headers.get_all("X-Pepite-Filename", [])
+    if len(names) != 1 or not names[0].isascii() or re.search(r"%(?![0-9a-fA-F]{2})", names[0]):
+        raise ValueError("expected one encoded filename")
+    label = unquote(names[0], errors="strict")
+    recording = h.desk.imports.add(label, length, h.chunks(length))
+    h.send_json({"name": recording.name})
+
+
+@local_json
+def remove_import(h, req):
+    if set(req) != {"name"}:
+        raise ValueError("expected an import name")
+    name = req["name"]
+    h.desk.imports.remove(name)
+    h.send_json({"name": name})
+
+
 @local_json
 def project(h, req):
     h.send_json(h.desk.studio.save(req))
@@ -162,10 +188,10 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("GET", r"/api/games", games),
     ("GET", r"/api/part", part),
     ("GET", r"/api/timeline", timeline),
-    ("GET", rf"/s/({NAME}\.mp4)", session_file),
+    ("GET", rf"/s/({NAME}\.mp4|{IMPORT.pattern})", session_file),
     ("GET", rf"/s/({NAME})/part(\d+)\.m3u8", playlist),
     ("GET", rf"/s/({NAME})/(init\.mp4|seg\d+\.m4s)", piece),
-    ("GET", rf"/t/({NAME}(?:\.mp4)?)/(\d+)\.jpg", thumb),
+    ("GET", rf"/t/({NAME}(?:\.mp4)?|{IMPORT.pattern})/(\d+)\.jpg", thumb),
     ("GET", r"/clip/([\w.-]+\.mp4)", clip),
     ("GET", r"/poster/([\w.-]+\.mp4)\.jpg", poster),
     ("GET", r"/render/([0-9a-f]{32})/([\w.-]+\.mp4)", render),
@@ -174,6 +200,8 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("POST", r"/api/export", export),
     ("POST", r"/api/keep", keep),
     ("POST", r"/api/unkeep", unkeep),
+    ("POST", r"/api/import", import_recording),
+    ("POST", r"/api/remove-import", remove_import),
     ("POST", r"/api/project", project),
     ("POST", r"/api/sources", sources),
     ("POST", r"/api/montage", save_montage),
@@ -210,13 +238,26 @@ class Handler(BaseHTTPRequestHandler):
         if not handler:
             return self.send_json({"error": "unknown endpoint"}, 404)
         guarded = getattr(handler, "local_json", False)
-        if guarded and (err := _check_local_json(self)):
-            return self.send_json({"error": err[1]}, err[0])
+        upload = handler is import_recording
+        if guarded or upload:
+            expected = "application/octet-stream" if upload else "application/json"
+            if err := _check_local(self, expected):
+                return self.send_json({"error": err[1]}, err[0])
         try:
-            length = int(self.headers.get("Content-Length", 0))
+            size = self.headers.get("Content-Length", "0")
+            if (guarded or upload) and not re.fullmatch(r"[0-9]+", size):
+                raise ValueError("invalid Content-Length")
+            length = int(size)
+            if upload:
+                if not length:
+                    raise ValueError("expected a positive Content-Length")
+                return handler(self, length)
             if length < 0 or (guarded and length > MAX_BODY):
                 return self.send_json({"error": "invalid request size"}, 413)
-            body = json.loads(self.rfile.read(length) or b"{}")
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ValueError("incomplete request")
+            body = json.loads(data or b"{}")
             if not isinstance(body, dict):
                 return self.send_json({"error": "expected a JSON object"}, 400)
             handler(self, body, *args)
@@ -226,8 +267,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(e)}, 409)
         except NotFound as e:
             self.send_json({"error": str(e)}, 404)
+        except OSError as e:
+            if upload and e.errno == errno.ENOSPC:
+                return self.send_json({"error": "Not enough disk space. Free up space in the export folder."}, 507)
+            self.send_json({"error": str(e)}, 500)
         except Exception as e:  # report every failure to the page
             self.send_json({"error": str(e)}, 500)
+
+    def chunks(self, left: int):
+        while left:
+            chunk = self.rfile.read(min(1 << 20, left))
+            if not chunk:
+                raise ValueError("incomplete upload")
+            yield chunk
+            left -= len(chunk)
 
     def send_json(self, obj, code=200):
         self.send_body(json.dumps(obj).encode(), "application/json", code)

@@ -6,7 +6,7 @@ import { currentMoment, evText, leadOf } from './events.js';
 import { fmtSpan } from './format.js';
 import { refreshInfo, refreshList } from './load.js';
 import { playFrom, playSpan, seek, v } from './player.js';
-import { s, clockAt, emit, hasClip, pushSel, setSel, setView, span, undoSel } from './state.js';
+import { s, clockAt, emit, hasClip, isBusy, isImported, pushSel, setSel, setView, span, undoSel } from './state.js';
 
 // ---------- the clip ----------
 export function setIn() {
@@ -36,7 +36,7 @@ function clipOf(e) {
   return { a: Math.max(0, e.t - before), b: Math.min(s.dur, e.t + after) };
 }
 export function clipMoment(e) {
-  if (!s.dur || s.exporting || s.keeping) return;
+  if (!s.dur || isBusy()) return;
   const { a, b } = clipOf(e), c = (a + b) / 2;
   setSel(a, b);
   setView(c - 40, c + 40);
@@ -69,7 +69,7 @@ async function waitForLive(want, setBusy) {
   return [a, b];
 }
 export async function exportClip() {
-  if (s.exporting || s.keeping) return;
+  if (isBusy()) return;
   if (!s.cur || !hasClip()) return toast('Set a start (I) and an end (O) first.', true);
   const same = s.list.clips.find(c => c.session === s.cur.name && (c.part || 0) === s.cur.part &&
     Math.abs(c.start - s.sel.a) < 0.05 && Math.abs(c.end - s.sel.b) < 0.05);
@@ -92,7 +92,8 @@ export async function exportClip() {
   finally { busy(''); }
 }
 export async function keepRange() {
-  if (s.exporting || s.keeping) return;
+  if (isImported()) return toast('Imported copies stay in the Library until you remove them.');
+  if (isBusy()) return;
   if (!s.cur || !hasClip()) return toast('Set a start (I) and an end (O) first.', true);
   const want = s.cur;
   busyKeep('Keep');
@@ -117,6 +118,20 @@ export async function unkeepCur() {
     toast('Let go. Rotation can delete this session again.');
     await refreshList();
   } catch (e) { toast(e.message, true); }
+}
+export async function removeImport() {
+  const x = s.cur && s.list.sessions.find(x => x.name === s.cur.name);
+  if (!x || !isImported() || isBusy()) return;
+  if (!confirm(`Remove Pépite's local copy of "${x.label}" and its thumbnails? Your original and exported clips will stay on disk.`)) return;
+  s.removing = true;
+  emit('busy');
+  try {
+    await api.removeImport(x.name);
+    await refreshList();
+    if (s.cur?.name === x.name) location.hash = '';
+    toast('Local copy removed.');
+  } catch (e) { toast(e.message, true); }
+  finally { s.removing = false; emit('busy'); }
 }
 
 // ---------- the strip's window ----------

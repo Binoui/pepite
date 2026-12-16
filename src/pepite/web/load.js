@@ -9,13 +9,14 @@ import * as hash from './hash.js';
 import { load, message, unload } from './player.js';
 import { s, emit, setDur } from './state.js';
 
-let booted = false, clipSig = '', request = 0;
+let booted = false, clipSig = '', request = 0, applied = 0;
 
 export async function refreshList() {
   const turn = ++request;
   try {
     const [games, list] = await Promise.all([s.games || api.getGames(), api.getState()]);
-    if (turn !== request) return;
+    if (turn < applied) return;
+    applied = turn;
     Object.assign(s, { games, list });
   } catch (e) { if (!booted) toast(e.message, true); return; }
   if (!booted) {

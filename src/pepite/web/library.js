@@ -1,7 +1,8 @@
 import { $, toast } from './dom.js';
 import { clipTitle, clock, day, esc, fmtClip, fmtLen, plural, poster, startDate } from './format.js';
-import { saveProject } from './api.js';
-import { s, on } from './state.js';
+import { importRecording, saveProject } from './api.js';
+import { refreshList } from './load.js';
+import { s, isImported, on } from './state.js';
 
 const picks = new Set();
 let creating = false;
@@ -9,6 +10,56 @@ let creating = false;
 function openPart(name, part) {
   location.hash = new URLSearchParams({ s: name, p: part });
 }
+
+async function openRecording(files) {
+  const button = $('openRecording'), status = $('importStatus'), page = s.route;
+  if (page.page !== 'library') return toast('Open the Library to drop a recording.', true);
+  if (button.disabled) return toast('Wait for the current import to finish.');
+  const file = files[0];
+  button.disabled = true;
+  status.classList.remove('warn');
+  try {
+    if (files.length !== 1) throw new Error('Choose one recording at a time.');
+    if (!/\.(mp4|mkv)$/i.test(file.name)) throw new Error('Choose an MP4 or MKV recording.');
+    if (!file.size) throw new Error('This file is empty. Choose a finished recording.');
+    status.textContent = `Copying ${file.name}…`;
+    const { name } = await importRecording(file);
+    await refreshList();
+    if (!s.list.sessions.some(x => x.name === name)) throw new Error('Copy saved. Reload the Library to open it.');
+    status.textContent = '';
+    if (s.route === page) openPart(name, 0);
+    else toast('Recording added to the Library.');
+  } catch (e) {
+    status.classList.add('warn');
+    status.textContent = e.message;
+    if (s.route !== page) toast(e.message, true);
+  } finally { button.disabled = false; }
+}
+
+$('openRecording').onclick = () => $('recordingFile').click();
+$('recordingFile').onchange = e => {
+  if (e.target.files.length) openRecording(e.target.files);
+  e.target.value = '';
+};
+window.addEventListener('dragover', e => {
+  const types = e.dataTransfer.types;
+  if (!types.includes('Files') && !types.includes('text/uri-list')) return;
+  e.preventDefault();
+  const ready = types.includes('Files') && s.route.page === 'library' && !$('openRecording').disabled;
+  e.dataTransfer.dropEffect = ready ? 'copy' : 'none';
+  $('importBox').classList.toggle('dragging', ready);
+});
+window.addEventListener('dragleave', e => {
+  if (!e.relatedTarget) $('importBox').classList.remove('dragging');
+});
+window.addEventListener('drop', e => {
+  const { types, files } = e.dataTransfer;
+  if (!types.includes('Files') && !types.includes('text/uri-list')) return;
+  e.preventDefault();
+  $('importBox').classList.remove('dragging');
+  if (!files.length) return toast('Drop a recording from your computer.', true);
+  openRecording(files);
+});
 
 const LIVE = '<span class="badge live">LIVE</span>';
 const KEPT = '<span class="badge kept">KEPT</span>';
@@ -44,12 +95,14 @@ function sessions() {
     <a href="https://github.com/Binoui/pepite#set-up-background-recording" target="_blank" rel="noreferrer">Set up background recording</a>
     or try a sample with <code>pepite desktop --sample</code> in a terminal.</div>`;
   for (const x of s.list.sessions) {
-    const at0 = startDate(x.name), title = `${day(at0)} · ${clock(at0)} <span class="game">${esc(x.game.title)}</span>`;
+    const at0 = startDate(x.name), date = `${day(at0)} · ${clock(at0)}`;
+    const title = (x.label ? `<bdi>${esc(x.label)}</bdi>` : date) + ` <span class="game">${esc(x.game.title)}</span>`;
     if (x.parts.length <= 1) {
       const p = x.parts[0] || { live: x.live };
       const sum = summaryText(p.summary);
       box.appendChild(item('', `s:${x.name}:0`,
-        `<div class="t">${title} ${p.live ? LIVE : ''}${x.kept ? KEPT : ''}</div><div class="m">${metaLine(x.duration, clipsOf(x.name), x.tags)}</div>` +
+        `<div class="t">${title} ${p.live ? LIVE : ''}${x.kept ? KEPT : ''}</div>` +
+        `<div class="m">${x.label ? date + ' · ' : ''}${metaLine(x.duration, clipsOf(x.name), x.tags)}</div>` +
         (sum ? `<div class="s">${sum}</div>` : '') + expiry(x),
         () => openPart(x.name, 0)));
     } else {
@@ -74,9 +127,11 @@ function openHeader() {
   const p = x.parts.find(p => p.part === s.cur.part) || x.parts[0] || {};
   $('openGame').textContent = x.game.title;
   const at0 = startDate(x.name), at = new Date(at0.getTime() + (p.offset || 0) * 1000);
-  $('openTitle').innerHTML = `${day(at0)} · ${x.parts.length > 1 ? `Part ${p.part + 1} · ` : ''}${clock(at)} ${p.live ? LIVE : ''}${x.kept ? KEPT : ''}`;
+  if (x.label) $('openTitle').textContent = x.label;
+  else $('openTitle').innerHTML = `${day(at0)} · ${x.parts.length > 1 ? `Part ${p.part + 1} · ` : ''}${clock(at)} ${p.live ? LIVE : ''}${x.kept ? KEPT : ''}`;
   $('openMeta').innerHTML = [fmtLen(p.duration), summaryText(p.summary)].filter(Boolean).join(' · ');
   $('unkeep').hidden = !x.kept;
+  $('removeImport').hidden = !isImported();
 }
 
 function selection() {

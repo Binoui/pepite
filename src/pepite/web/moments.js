@@ -6,7 +6,7 @@ import { $ } from './dom.js';
 import { currentMoment, dot, evText } from './events.js';
 import { esc, fmtLen, plural } from './format.js';
 import { v } from './player.js';
-import { s, clockAt, emit, on, pieceAt, savedClips, thumbUrl } from './state.js';
+import { s, clockAt, emit, isImported, on, pieceAt, savedClips, thumbUrl } from './state.js';
 
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
@@ -77,6 +77,12 @@ function list() {
   thumbs.disconnect();
   box.innerHTML = '';
   current = -2;
+  if (isImported()) {
+    box.innerHTML = `<div class="empty">Imported recordings have no combat marks.
+      Scrub the strip and press <kbd>I</kbd> at the start of your clip and <kbd>O</kbd> at the end.
+      Press <kbd>P</kbd> to preview, then choose Export clip.</div>`;
+    return;
+  }
   if (!s.tl) { box.innerHTML = `<div class="empty">Reading the ${esc(s.game.title)} log…</div>`; return; }
   if (!s.shown.length) { box.innerHTML = nothingListed(); return; }
   // the places lane's spans head the list, never one drawn over them; a game without one has no headings
