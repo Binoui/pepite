@@ -205,6 +205,8 @@ Logs: `journalctl --user -u pepite-recorder -u pepite -f`.
 
 ## Working on it
 
+See [Contributing](CONTRIBUTING.md) to try a sample session without running WoW or recording your screen.
+
 ```bash
 git clone https://github.com/Binoui/pepite && cd pepite
 uv run pytest                   # needs ffmpeg for the export tests
@@ -269,7 +271,9 @@ Rules that keep it small:
   sessions without one. `config.py` holds the game environment defaults.
 - Game-specific timeline behaviour and presentation live in `games/`. The page draws what each game declares.
 
-`web/hls.min.js` is [hls.js](https://github.com/video-dev/hls.js) (Apache-2.0).
+The web player includes [hls.js 1.5.17](https://github.com/video-dev/hls.js/tree/v1.5.17).
+Its [copyright notices](src/pepite/web/third_party/hls.js/LICENSE) and
+[Apache 2.0 license](src/pepite/web/third_party/hls.js/Apache-2.0.txt) ship with the player.
 
 ### Adding a game
 
