@@ -15,6 +15,7 @@ def test_empty_folder(desk):
     state = desk.get("/api/state").json()
     assert state["sessions"] == [] and state["clips"] == [] and state["live"] == ""
     assert state["inbox"] == str(desk.inbox)
+    assert state["exact_cut"] is True
     assert state["disk"] == {"used": 0, "kept": 0, "cap": 120 * 1024 ** 3, "rate": None}
 
 

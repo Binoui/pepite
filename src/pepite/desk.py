@@ -73,7 +73,7 @@ class Desk:
             sessions.append(row)
         sessions.sort(key=lambda row: row["name"], reverse=True)
         return {"sessions": sessions, "clips": [self._clip(c) for c in self.inbox.clips()],
-                "projects": self.studio.projects(),
+                "projects": self.studio.projects(), "exact_cut": True,
                 "inbox": str(self.inbox.path), "live": live,
                 "disk": {"used": sum(sizes.values()), "kept": sum(sizes[n] for n in kept),
                          "cap": self.cfg.cap, "rate": rate}}
