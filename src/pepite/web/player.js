@@ -41,8 +41,13 @@ export function load(url, at) {
 }
 
 const play = () => { const p = v.play(); if (p) p.catch(() => {}); };
-export const togglePlay = () => { if (!s.dur) return; if (v.paused) play(); else v.pause(); };
+export function togglePlay() {
+  if (!s.dur) return;
+  s.pendingPreview = null;
+  if (v.paused) play(); else v.pause();
+}
 export function seek(t, cue = null) {
+  s.pendingPreview = null;
   stopAt = null;
   s.cue = cue;
   v.currentTime = Math.min(s.dur, Math.max(0, t));

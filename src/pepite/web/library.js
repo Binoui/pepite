@@ -1,6 +1,6 @@
 import { $, toast } from './dom.js';
 import { clipTitle, clock, day, esc, fmtClip, fmtLen, plural, poster, startDate } from './format.js';
-import { importRecording, saveProject } from './api.js';
+import { importRecording, saveProject, showInFolder } from './api.js';
 import { refreshList } from './load.js';
 import { s, isImported, on } from './state.js';
 
@@ -216,12 +216,13 @@ async function start(files) {
 }
 
 let drawn, drawnClips;
-on('route list part', () => {
+on('route list part saved', () => {
   $('inbox').textContent = s.list.inbox || '';
   $('splitbox').hidden = !s.list.live;
   if (s.route.page === 'clipper') {
     openHeader();
-    $('savedClip').hidden = !s.lastSaved || !s.list.projects;
+    $('savedClip').hidden = !s.lastSaved;
+    $('editSaved').hidden = !s.list.projects;
     $('savedClip').firstElementChild.textContent = s.lastSaved ? 'Saved ' + s.lastSaved : '';
     return;
   }
@@ -251,5 +252,13 @@ $('quick').onclick = () => location.hash = 'quick';
 $('back').onclick = () => location.hash = '';
 $('newProject').onclick = () => start([...picks]);
 $('editSaved').onclick = () => start([s.lastSaved]);
+$('showInFolder').onclick = async () => {
+  const file = s.lastSaved;
+  if (!file) return;
+  $('showInFolder').disabled = true;
+  try { await showInFolder(file); }
+  catch (e) { if (file === s.lastSaved) toast(e.message, true); }
+  finally { $('showInFolder').disabled = false; }
+};
 $('clearPicks').onclick = () => { picks.clear(); clips(); };
 $('findClip').oninput = clips;

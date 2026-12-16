@@ -34,6 +34,8 @@ export const s = {
   cue: null,
   route: { page: 'library' },
   lastSaved: null,
+  exportMode: 'exact',
+  pendingPreview: null,
   exporting: '',               // what the export is doing, while there is one
   keeping: '',                 // what keeping a range is doing, while there is one
   removing: false,
@@ -48,6 +50,7 @@ export function on(topics, fn) { subs.push([topics === '*' ? null : topics.split
 export function emit(...topics) {
   for (const [want, fn] of subs) if (!want || want.some(t => topics.includes(t))) fn();
 }
+on('route part sel mode', () => { s.pendingPreview = null; });
 
 export const span = () => Math.max(0.001, s.view.b - s.view.a);
 export const toPct = t => (t - s.view.a) / span() * 100;

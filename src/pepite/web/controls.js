@@ -5,7 +5,7 @@ import { $, toast } from './dom.js';
 import { dot, tablesOf } from './events.js';
 import { esc, fmt, fmtClip, fmtSpan } from './format.js';
 import { seek, togglePlay, v } from './player.js';
-import { s, clockAt, hasClip, isBusy, isImported, isZoomed, on, span } from './state.js';
+import { s, clockAt, emit, hasClip, isBusy, isImported, isZoomed, on, span } from './state.js';
 
 function draw() {
   const ct = v.currentTime || 0, { dur, sel } = s, has = hasClip(), lone = sel.a != null && sel.b == null;
@@ -19,7 +19,8 @@ function draw() {
   else r.textContent = s.shown.length ? 'Choose Clip or set a start and end' : 'Set a start (I) and an end (O)';
   $('clearSel').hidden = sel.a == null;
   for (const id of ['play', 'setIn', 'setOut', 'last30', 'zoom']) $(id).disabled = !dur;
-  $('playSel').disabled = !has;
+  $('playSel').disabled = !has || !!s.pendingPreview;
+  $('previewLabel').textContent = s.pendingPreview ? 'Checking…' : 'Preview clip';
   const busy = isBusy();
   $('clearSel').disabled = busy;
   $('export').disabled = !has || busy;
@@ -36,6 +37,14 @@ function draw() {
   $('showAll').hidden = !zoomed;
 }
 on('*', draw);
+on('part mode', () => {
+  const fast = s.exportMode === 'fast';
+  $('exactCut').setAttribute('aria-pressed', !fast);
+  $('fastCopy').setAttribute('aria-pressed', fast);
+  $('modeHint').textContent = fast
+    ? 'Original quality. May include footage before and after the marks. Press P to preview.'
+    : 'Re-encodes only the selected frames. Takes longer.';
+});
 on('list part', () => {
   $('editor').hidden = !s.cur;
   $('keep').hidden = $('keepKey').hidden = $('keepHelp').hidden = isImported();
@@ -45,6 +54,8 @@ $('play').onclick = togglePlay;
 $('setIn').onclick = act.setIn; $('setOut').onclick = act.setOut; $('last30').onclick = act.last30;
 $('playSel').onclick = act.playSel; $('clipTag').onclick = act.clipTag; $('clearSel').onclick = act.clearSel;
 $('keep').onclick = act.keepRange; $('export').onclick = act.exportClip;
+$('exactCut').onclick = () => { s.exportMode = 'exact'; emit('mode'); };
+$('fastCopy').onclick = () => { s.exportMode = 'fast'; emit('mode'); };
 $('unkeep').onclick = act.unkeepCur;
 $('removeImport').onclick = act.removeImport;
 $('zoom').onclick = act.zoomIn; $('showAll').onclick = act.showAll; $('now').onclick = act.jumpNow;
