@@ -36,7 +36,7 @@ Opening either editor leaves the recorder alone.
    with either no audio or one AAC track. Pépite copies MP4s and remuxes MKVs to MP4
    without re-encoding.
 3. Press **I** at the start of the play and **O** at the end. Press **P** to preview,
-   then choose **Export clip**. Imported footage has no combat log, so mark the range by hand.
+   then choose **Export clip**. You can trim with or without a combat log.
 
 The web and native editors share the copy. You can move the original after import.
 Keep originals outside the recorder folder. Its automatic cleanup still applies to
@@ -47,6 +47,28 @@ For an MKV, allow twice the file size during import. Pépite removes the tempora
 after it creates the MP4.
 To free that space, open the recording in the web editor and choose **Remove copy**.
 Your original and any clips you exported stay intact.
+
+### Match a WoW combat log to a recording
+
+1. Open the imported recording in the web Clipper. Pause on a kill you recognize.
+2. Click **Sync WoW log**, then **Choose log**. Pick a .txt file from the same fight
+   (up to 64 MiB). Find the kill by time and name, then click **Match to paused frame**.
+3. Check another moment near the end. If all markers are early or late by the same
+   amount, use **Adjust WoW sync** to move them in steps of 0.1 seconds.
+   If the gap grows, check for a different fight or a pause in the recording.
+   A single offset cannot correct drift.
+
+Both editors use the saved timing when you reopen the recording. Pépite keeps
+parsed events with its local copy. It omits the party roster and raw log lines.
+Player names can still appear in saved events and in the JSON
+beside exported clips. Choose the log again to include later entries. If you have
+the wrong log, choose **Detach log** and keep trimming with **I** and **O**.
+
+To try this on any recording at least 16 seconds long, use the
+[synthetic combat log](tests/fixtures/wow-v22.txt). Match Ash at 2.5 seconds.
+Ember should appear at 8.5 seconds. Turn on **Interrupts** to see Gale at 15.5 seconds.
+The test covers combat log version 22 (build field `1.60.1`, project ID `18`).
+We have only tested this import format with synthetic data.
 
 ## Try a sample
 
