@@ -7,7 +7,7 @@ from . import export, store
 from .config import Config
 from .games import GAMES
 from .handoff import Handoff
-from .imports import IMPORT, Imports
+from .imports import IMPORT, ImportedRecording, Imports
 from .store import Part, Session
 from .studio import Studio
 from .timeline import Timelines
@@ -67,8 +67,9 @@ class Desk:
                 row = self._session(recording, recording.path.stat().st_size)
             except FileNotFoundError:
                 continue
-            row["game"]["title"] = "Imported"
-            row["label"] = recording.label
+            if not recording.pair:
+                row["game"]["title"] = "Imported"
+            row.update(recording.info())
             sessions.append(row)
         sessions.sort(key=lambda row: row["name"], reverse=True)
         return {"sessions": sessions, "clips": [self._clip(c) for c in self.inbox.clips()],
@@ -96,8 +97,11 @@ class Desk:
         part sits in its session (offset) and the wall-clock time of its first frame (t0, for clock labels)."""
         s = self.session(name)
         p = s.part(index)
-        return {"url": s.url(p), "first": p.first, "starts": s.thumb_times(p), "duration": p.duration,
-                "live": p.live, "offset": p.offset, "t0": s.clock(p).wall(0)}
+        out = {"url": s.url(p), "first": p.first, "starts": s.thumb_times(p), "duration": p.duration,
+               "live": p.live, "offset": p.offset, "t0": s.clock(p).wall(0)}
+        if isinstance(s, ImportedRecording):
+            out.update(s.info())
+        return out
 
     def timeline(self, name: str, index: int) -> dict:
         s = self.session(name)

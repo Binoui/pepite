@@ -5,6 +5,7 @@ request can only reach session files, thumbnails, clips and the page's own files
 """
 
 import errno
+import hashlib
 import json
 import os
 import re
@@ -14,7 +15,8 @@ from urllib.parse import unquote
 
 from . import montage
 from .desk import Desk
-from .imports import IMPORT
+from .games.wow.sync import MAX_LINE, Snapshot
+from .imports import IMPORT, SyncConflict
 from .store import NAME, NotFound
 from .studio import ConflictError
 
@@ -23,6 +25,7 @@ TYPES = {".m3u8": "application/vnd.apple.mpegurl", ".m4s": "video/iso.segment", 
          ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg"}
 DAY = "max-age=86400"
 MAX_BODY = 65536
+MAX_LOG = 64 << 20
 
 
 def local_json(fn):
@@ -141,6 +144,69 @@ def import_recording(h, length):
     h.send_json({"name": recording.name})
 
 
+def _read_log(h, length, expected=None):
+    digest = hashlib.sha256()
+
+    def lines(left):
+        while left:
+            line = h.rfile.readline(min(left, MAX_LINE + 1))
+            if not line:
+                raise ValueError("Incomplete log upload.")
+            digest.update(line)
+            yield line
+            left -= len(line)
+        if expected is not None and digest.hexdigest() != expected:
+            raise ValueError("The log changed. Choose the file again.")
+
+    snapshot = Snapshot.parse(lines(length))
+    return digest.hexdigest(), snapshot
+
+
+def log_preview(h, length, name):
+    h.desk.imports.get(name)
+    digest, snapshot = _read_log(h, length)
+    h.send_json({"sha256": digest, "anchors": snapshot.choices()})
+
+
+def log_attach(h, length, name):
+    recording = h.desk.imports.get(name)
+
+    def header(key):
+        values = h.headers.get_all("X-Pepite-" + key, [])
+        if len(values) != 1:
+            raise ValueError(f"Expected one X-Pepite-{key} header.")
+        return values[0]
+
+    index, seconds, revision = header("Index"), header("Time"), header("Revision")
+    if not re.fullmatch(r"[0-9]+", index) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", seconds):
+        raise ValueError("Choose an event and a frame within the recording.")
+    _, snapshot = _read_log(h, length, header("Sha256"))
+    pair = snapshot.match(int(index), float(seconds), recording.part(0).duration)
+    h.desk.imports.save_sync(name, pair, revision)
+    h.send_json({"sync": pair.info()})
+
+
+@local_json
+def log_adjust(h, req):
+    if set(req) != {"name", "revision", "video_t"}:
+        raise ValueError("Expected a recording, sync revision and video time.")
+    recording = h.desk.imports.get(req["name"])
+    current = recording.pair
+    if not current or current.revision != req["revision"]:
+        raise SyncConflict("The sync changed. Reload the recording before adjusting it.")
+    pair = current.snapshot.match(current.index, req["video_t"], recording.part(0).duration)
+    h.desk.imports.save_sync(recording.name, pair, req["revision"])
+    h.send_json({"sync": pair.info()})
+
+
+@local_json
+def log_detach(h, req):
+    if set(req) != {"name", "revision"}:
+        raise ValueError("Expected a recording and sync revision.")
+    h.desk.imports.save_sync(req["name"], None, req["revision"])
+    h.send_json({"sync": None})
+
+
 @local_json
 def remove_import(h, req):
     if set(req) != {"name"}:
@@ -202,6 +268,10 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("POST", r"/api/unkeep", unkeep),
     ("POST", r"/api/import", import_recording),
     ("POST", r"/api/remove-import", remove_import),
+    ("POST", rf"/api/log-preview/({IMPORT.pattern})", log_preview),
+    ("POST", rf"/api/log-attach/({IMPORT.pattern})", log_attach),
+    ("POST", r"/api/log-adjust", log_adjust),
+    ("POST", r"/api/log-detach", log_detach),
     ("POST", r"/api/project", project),
     ("POST", r"/api/sources", sources),
     ("POST", r"/api/montage", save_montage),
@@ -238,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
         if not handler:
             return self.send_json({"error": "unknown endpoint"}, 404)
         guarded = getattr(handler, "local_json", False)
-        upload = handler is import_recording
+        upload = handler in (import_recording, log_preview, log_attach)
         if guarded or upload:
             expected = "application/octet-stream" if upload else "application/json"
             if err := _check_local(self, expected):
@@ -251,7 +321,9 @@ class Handler(BaseHTTPRequestHandler):
             if upload:
                 if not length:
                     raise ValueError("expected a positive Content-Length")
-                return handler(self, length)
+                if handler in (log_preview, log_attach) and length > MAX_LOG:
+                    return self.send_json({"error": "Choose a WoW combat log up to 64 MiB."}, 413)
+                return handler(self, length, *args)
             if length < 0 or (guarded and length > MAX_BODY):
                 return self.send_json({"error": "invalid request size"}, 413)
             data = self.rfile.read(length)
@@ -263,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
             handler(self, body, *args)
         except (ValueError, KeyError) as e:
             self.send_json({"error": str(e)}, 400)
-        except ConflictError as e:
+        except (ConflictError, SyncConflict) as e:
             self.send_json({"error": str(e)}, 409)
         except NotFound as e:
             self.send_json({"error": str(e)}, 404)

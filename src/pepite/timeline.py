@@ -4,6 +4,7 @@ import time
 
 from .config import Config
 from .games import TAG, EventTimeline, Game, Heat, Kind, Spans
+from .imports import ImportedRecording
 from .store import Part, Session
 
 SUMMARY_TTL = 60.0  # a part's summary is rebuilt at most this often
@@ -20,9 +21,11 @@ class Timelines:
         self.game = game
         source = game.timeline if game else None
         self.builder = source if isinstance(source, EventTimeline) or source is None else source(cfg)
-        self._summaries: dict[tuple[str, int], tuple[float, int, dict]] = {}
+        self._summaries: dict[tuple[str, int], tuple[float, int, str | None, dict]] = {}
 
     def _build(self, session: Session, t0: float, dur: float) -> dict:
+        if isinstance(session, ImportedRecording) and session.pair:
+            return session.pair.build(t0, dur)
         if isinstance(self.builder, EventTimeline):
             return self.builder.build(session.events(), t0, dur)
         return self.builder.build(t0, dur) if self.builder else {"lanes": {}, "moments": []}
@@ -70,14 +73,16 @@ class Timelines:
         """What a part holds, for the session list: the places you went and how many of each counted kind."""
         key, now = (session.name, part.index), time.time()
         hit = self._summaries.get(key)
-        if hit and hit[1] == int(part.duration) and now - hit[0] < (LIVE_TTL if part.live else SUMMARY_TTL):
-            return hit[2]
+        revision = session.pair.revision if isinstance(session, ImportedRecording) and session.pair else None
+        ttl = LIVE_TTL if part.live else SUMMARY_TTL
+        if hit and hit[1:3] == (int(part.duration), revision) and now - hit[0] < ttl:
+            return hit[3]
         try:
             built = self._build(session, session.clock(part).wall(0), part.duration)
         except Exception:  # a log problem never costs the list
             return {}
         out = {"places": self._places(built["lanes"]), "counts": self._counts(built["moments"])}
-        self._summaries[key] = (now, int(part.duration), out)
+        self._summaries[key] = (now, int(part.duration), revision, out)
         return out
 
     def _places(self, lanes: dict) -> list[dict]:
