@@ -1,19 +1,24 @@
 """Managed copies of recordings, outside the recorder's rotation."""
 
 import errno
+import fcntl
 import json
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
 import uuid
 from collections.abc import Iterable
+from contextlib import contextmanager
 from datetime import datetime
+from functools import cached_property
 from math import isfinite
 from pathlib import Path
 
 from . import ffmpeg
+from .games.wow.sync import Pair, Snapshot
 from .store import FILE_STEP, NAME, FileSession, NotFound, Store
 
 IMPORT = re.compile(rf"(?a:{NAME}_[0-9a-f]{{32}}\.mp4)")
@@ -42,8 +47,12 @@ def _check_recording(source: Path, options: list[str]) -> None:
         raise ValueError("Cannot read the video track.")
 
 
+class SyncConflict(Exception):
+    pass
+
+
 class ImportedRecording(FileSession):
-    game = "imported"
+    sync_error = ""
     start = 0.0
     thumb_slots = threading.Semaphore(3)
 
@@ -51,6 +60,34 @@ class ImportedRecording(FileSession):
         super().__init__(Store(folder), folder.name + ".mp4")
         self.path = folder / "video.mp4"
         self.label = label
+        self.sync_path = folder / "sync.json"
+
+    @cached_property
+    def pair(self) -> Pair | None:
+        try:
+            if not stat.S_ISREG(self.sync_path.lstat().st_mode):
+                raise ValueError
+            data = json.loads(self.sync_path.read_bytes())
+            revision = data["revision"]
+            if data["version"] != 1 or not re.fullmatch("[0-9a-f]{32}", revision):
+                raise ValueError
+            snapshot = Snapshot.restore(data["snapshot"])
+            return snapshot.match(data["index"], data["video_t"], self.part(0).duration, revision)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+            self.sync_error = "Cannot read the saved WoW log. Choose the log again or trim by hand."
+            return None
+
+    @property
+    def game(self) -> str:
+        return "wow" if self.pair else "imported"
+
+    def info(self) -> dict:
+        out = {"imported": True, "label": self.label, "sync": self.pair.info() if self.pair else None}
+        if self.sync_error:
+            out["sync_error"] = self.sync_error
+        return out
 
     def delete(self) -> None:
         shutil.rmtree(self.path.parent)
@@ -127,5 +164,35 @@ class Imports:
                     pass
         return out
 
+    @contextmanager
+    def _locked(self, name: str):
+        recording = self.get(name)
+        with (recording.store.root / "metadata.json").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield self.get(name)
+
+    def save_sync(self, name: str, pair: Pair | None, revision: str) -> None:
+        if not isinstance(revision, str) or not re.fullmatch("none|[0-9a-f]{32}", revision):
+            raise ValueError("Missing or invalid sync revision.")
+        with self._locked(name) as recording:
+            path = recording.sync_path
+            if path.is_symlink():
+                raise ValueError("The saved WoW log cannot be a symbolic link.")
+            current = recording.pair
+            if (current.revision if current else "none") != revision and (current or pair):
+                raise SyncConflict("The sync changed. Reload the recording before editing it again.")
+            if pair is None:
+                path.unlink(missing_ok=True)
+                return
+            data = {"version": 1, "revision": pair.revision, "index": pair.index, "video_t": pair.video_t,
+                    "snapshot": vars(pair.snapshot)}
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                staged = Path(tmp) / "sync.json"
+                with staged.open("x", encoding="utf-8") as file:
+                    staged.chmod(0o600)
+                    json.dump(data, file, ensure_ascii=False, allow_nan=False)
+                staged.replace(path)
+
     def remove(self, name: str) -> None:
-        self.get(name).delete()
+        with self._locked(name) as recording:
+            recording.delete()

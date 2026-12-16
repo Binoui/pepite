@@ -6,13 +6,19 @@ on every line), action (your damage and healing up, damage taken down, per secon
 deaths, honor kills, interrupts, big crits, mob kills, battleground and dungeon entries, boss kills.
 """
 
+from __future__ import annotations
+
 import re
 import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .parse import Log, kind_of
+
+if TYPE_CHECKING:
+    from .sync import Snapshot
 
 LOGFILE = re.compile(r"^WoWCombatLog-(\d{6}_\d{6})\.txt$")
 LOADING = re.compile(r"^(\d\d)/(\d\d) (\d\d):(\d\d):(\d\d\.\d+)\s+Loading Screen (Enable|Disable)")
@@ -41,7 +47,7 @@ class Window:
         return (self.rel(max(a, self.t0)), self.rel(min(b, self.t1))) if b > self.t0 and a < self.t1 else None
 
 
-def _location(logs: list[Log], w: Window) -> list[dict]:
+def _location(logs: list[Log] | list[Snapshot], w: Window) -> list[dict]:
     """Zone spans, cut at logouts and at the end of each log."""
     marks = sorted([(at, 0, inst, name) for lg in logs for at, inst, name in lg.zones] +
                    [(a, 1, "", "") for lg in logs for a, _ in lg.breaks] +
@@ -60,10 +66,10 @@ def _location(logs: list[Log], w: Window) -> list[dict]:
     return out
 
 
-def _fights(logs: list[Log], w: Window) -> list[dict]:
+def _fights(logs: list[Log] | list[Snapshot], w: Window) -> list[dict]:
     out = []
     for lg in logs:
-        for a, b, boss, ok, _ in lg.fights:
+        for a, b, boss, ok, *_ in lg.fights:
             if c := w.clip(a, b if b is not None else lg.last_at):
                 out.append({"a": c[0], "b": c[1], "kind": PULL[ok], "label": boss})
     return sorted(out, key=lambda x: x["a"])
@@ -95,7 +101,7 @@ def _group(logs: list[Log], w: Window) -> list[dict]:
             for g in out]
 
 
-def _heat(logs: list[Log], w: Window) -> dict:
+def _heat(logs: list[Log] | list[Snapshot], w: Window) -> dict:
     """Your output and the damage you took, per second of the window."""
     n = max(0, int(w.dur) + 1)
     out, taken = [0] * n, [0] * n
@@ -108,7 +114,7 @@ def _heat(logs: list[Log], w: Window) -> dict:
     return {"up": out, "down": taken}
 
 
-def _moments(logs: list[Log], w: Window, location: list[dict], fights: list[dict]) -> list[dict]:
+def _moments(logs: list[Log] | list[Snapshot], w: Window, location: list[dict], fights: list[dict]) -> list[dict]:
     out, streak, last_kill = [], 0, None
     for e in sorted((e for lg in logs for e in lg.moments), key=lambda e: e["at"]):
         if e["kind"] == "kill":  # a streak can start before the window

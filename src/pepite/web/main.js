@@ -17,6 +17,7 @@ import './strip.js';
 import './lanes.js';
 import './overview.js';
 import './controls.js';
+import './sync.js';
 import './hash.js';
 import { refreshList } from './load.js';
 import { emit } from './state.js';

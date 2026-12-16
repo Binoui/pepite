@@ -3,13 +3,13 @@
 
 import * as api from './api.js';
 import { leaveStudio } from './studio.js';
-import { $, toast } from './dom.js';
+import { $, caption, toast } from './dom.js';
 import { tablesOf } from './events.js';
 import * as hash from './hash.js';
 import { load, message, unload } from './player.js';
-import { s, emit, setDur } from './state.js';
+import { s, emit, isImported, setDur } from './state.js';
 
-let booted = false, clipSig = '', request = 0, applied = 0;
+let booted = false, clipSig = '', request = 0, applied = 0, pendingSync;
 
 export async function refreshList() {
   const turn = ++request;
@@ -28,7 +28,14 @@ export async function refreshList() {
   const sig = JSON.stringify(s.list.clips.map(c => [c.file, c.start, c.end]));
   if (sig !== clipSig) { clipSig = sig; if (s.cur && s.dur) emit('clips'); }
   if (s.info?.live) refreshInfo();
+  if (isImported() && s.info && !s.syncing && !pendingSync) {
+    const x = s.list.sessions.find(x => x.name === s.cur.name);
+    if (x && syncChanged(x, s.info)) await refreshSync();
+    else if (x && !s.tl) await loadTimeline();
+  }
 }
+
+const syncChanged = (a, b) => a.sync?.revision !== b.sync?.revision || a.sync_error !== b.sync_error;
 
 async function navigate() {
   const hashBeforeSave = location.hash;
@@ -40,7 +47,9 @@ async function navigate() {
   const { sessions, live, projects = [] } = s.list;
   const h = hash.read(), id = new URLSearchParams(location.hash.slice(1)).get('studio');
   if (s.cur) {
+    caption('');
     unload();
+    pendingSync = null;
     Object.assign(s, { cur: null, info: null, tl: null, dur: 0, lastSaved: null });
     $('help').hidden = $('peek').hidden = true;
     $('helpBtn').setAttribute('aria-expanded', 'false');
@@ -78,7 +87,7 @@ async function navigate() {
 async function openPart({ name, part, restore, quick }) {
   message('Loading…');
   const x = s.list.sessions.find(x => x.name === name);
-  const cur = { name, part };
+  const cur = { name, part, imported: x.imported };
   Object.assign(s, { cur, game: tablesOf(x.game.id), info: null, dur: 0,
     tl: null, events: [], shown: [], sel: { a: null, b: null }, view: { a: 0, b: 0 } });
   s.selUndo.length = s.selRedo.length = 0;
@@ -123,11 +132,28 @@ export async function refreshInfo() {
   loadTimeline();
 }
 
+export async function refreshSync() {
+  const want = s.cur, pending = api.getPart(want.name, want.part);
+  pendingSync = pending;
+  try {
+    const info = await pending;
+    if (s.cur !== want || pendingSync !== pending) return;
+    if (syncChanged(info, s.info)) {
+      caption('');
+      Object.assign(s, { info, tl: null, events: [], cue: null });
+      emit('info', 'timeline');
+    }
+    await loadTimeline();
+  } catch (e) {
+    if (s.cur === want && pendingSync === pending) toast(e.message, true);
+  } finally { if (pendingSync === pending) pendingSync = null; }
+}
+
 async function loadTimeline() {
-  const want = s.cur;
+  const want = s.cur, info = s.info;
   try {
     const tl = await api.getTimeline(want.name, want.part);
-    if (s.cur !== want) return;
+    if (s.cur !== want || (want.imported && s.info !== info)) return;
     const game = tablesOf(tl.game);
     // a heat lane's scale: 98th percentile of the busy seconds, so one huge spike doesn't flatten the rest
     const p98 = a => { const x = a.filter(x => x > 0).sort((x, y) => x - y); return x[Math.floor(x.length * .98)] || 1; };

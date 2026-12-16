@@ -3,6 +3,7 @@
 The API tests talk to a real server process over HTTP, so they hold whatever the code behind it looks like.
 """
 
+import http.client
 import json
 import os
 import shutil
@@ -190,6 +191,17 @@ class Response:
 
     def json(self):
         return json.loads(self.body)
+
+
+def upload(desk, endpoint, data, **headers):
+    conn = http.client.HTTPConnection("127.0.0.1", desk.port, timeout=15)
+    try:
+        conn.request("POST", "/api/" + endpoint, data, {"Content-Type": "application/octet-stream", **headers})
+        conn.sock.shutdown(socket.SHUT_WR)
+        response = conn.getresponse()
+        return Response(response.status, response.headers, response.read())
+    finally:
+        conn.close()
 
 
 class Desk:

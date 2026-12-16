@@ -122,7 +122,8 @@ export async function unkeepCur() {
 export async function removeImport() {
   const x = s.cur && s.list.sessions.find(x => x.name === s.cur.name);
   if (!x || !isImported() || isBusy()) return;
-  if (!confirm(`Remove Pépite's local copy of "${x.label}" and its thumbnails? Your original and exported clips will stay on disk.`)) return;
+  const extras = x.sync ? 'thumbnails and saved log events' : 'thumbnails';
+  if (!confirm(`Remove Pépite's local copy of "${x.label}" and its ${extras}? Your original and exported clips will stay on disk.`)) return;
   s.removing = true;
   emit('busy');
   try {

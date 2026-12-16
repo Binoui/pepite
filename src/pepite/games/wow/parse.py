@@ -4,7 +4,7 @@ A file is parsed once and then only for what WoW appends. Everything kept is in 
 (the log is written in local time); timeline.py cuts windows out of it.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 CONTINENTS = {"0", "1"}
@@ -44,9 +44,9 @@ def kind_of(inst: str, name: str) -> str:
 
 
 class Log:
-    """One combat log file, parsed incrementally."""
+    """Read a live file in local time or feed uploaded lines on the log's own clock."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path | None = None):
         self.path, self.pos = path, 0
         self.moments: list[dict] = []                    # {"at", "kind", "who"?, "spell"?}
         self.crits: list[tuple[float, int, str]] = []    # your crits: (at, amount, spell)
@@ -61,6 +61,8 @@ class Log:
         self._kb: dict[bytes, float] = {}                # GUIDs you landed the killing blow on
 
     def update(self) -> None:
+        if self.path is None:
+            return
         try:
             size = self.path.stat().st_size
         except OSError:
@@ -75,18 +77,25 @@ class Log:
                 if not line.endswith(b"\n"):
                     break  # WoW is still writing this line
                 self.pos += len(line)
-                try:
-                    self._feed(line)
-                except (ValueError, IndexError):
-                    pass
+                self.feed(line)
+
+    def feed(self, line: bytes) -> None:
+        try:
+            self._feed(line)
+        except (ValueError, IndexError, OverflowError, OSError):
+            pass
 
     def _at(self, stamp: bytes) -> float:
         i = stamp.rfind(b".")
-        head = stamp[:i]
+        head, frac = stamp[:i], stamp[i + 1:]
+        if i <= 0 or not frac.isdigit() or len(frac) > 9:
+            raise ValueError
         if head != self._head:
-            self._base = datetime.strptime(head.decode(), "%m/%d/%Y %H:%M:%S").timestamp()
+            dt = datetime.strptime(head.decode(), "%m/%d/%Y %H:%M:%S")
+            if self.path is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            self._base = dt.timestamp()
             self._head = head
-        frac = stamp[i + 1:]
         return self._base + int(frac) / 10 ** len(frac)
 
     def _see(self, name: bytes, flags: int, at: float) -> None:
@@ -131,7 +140,7 @@ class Log:
             return
         sf, df = _flags(f[3]), _flags(f[7])
         for name, fl in ((f[2], sf), (f[6], df)):
-            if fl & PLAYER and fl & (PARTY | RAID) and not fl & MINE and name != b"nil":
+            if self.path is not None and fl & PLAYER and fl & (PARTY | RAID) and not fl & MINE and name != b"nil":
                 self._see(name, fl, at)
         if ev in DAMAGE or ev in HEAL:
             mine_out, mine_in = sf & MINE, df & MINE and df & PLAYER and ev in DAMAGE
@@ -147,6 +156,8 @@ class Log:
                 return
             # amount, base amount, overkill, school, resisted, blocked, absorbed, critical, glancing, crushing
             amount = int(full[-10])
+            if amount < 0:
+                return
             if mine_out:
                 self.out[sec] = self.out.get(sec, 0) + amount
                 if sf & PLAYER and full[-3] == b"1" and amount > 0:

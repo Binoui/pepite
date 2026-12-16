@@ -23,6 +23,15 @@ export const importRecording = file => request('/api/import', {
   headers: { 'Content-Type': 'application/octet-stream', 'X-Pepite-Filename': encodeURIComponent(file.name) },
 });
 export const removeImport = name => call('/api/remove-import', { name });
+const sendLog = (action, name, file, headers) => request(`/api/log-${action}/${encodeURIComponent(name)}`, {
+  method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream', ...headers },
+});
+export const previewLog = (name, file) => sendLog('preview', name, file);
+export const attachLog = (name, { file, sha256 }, index, time, revision) => sendLog('attach', name, file, {
+  'X-Pepite-Sha256': sha256, 'X-Pepite-Index': index, 'X-Pepite-Time': time, 'X-Pepite-Revision': revision ?? 'none',
+});
+export const adjustLog = (name, revision, video_t) => call('/api/log-adjust', { name, revision, video_t });
+export const detachLog = (name, revision) => call('/api/log-detach', { name, revision });
 export const exportClip = clip => call('/api/export', clip);  // { name, part, start, end, label, note }
 export const keepRange = range => call('/api/keep', range);  // { name, part, start, end }
 export const unkeepSession = name => call('/api/unkeep', { name });
