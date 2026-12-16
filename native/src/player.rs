@@ -65,6 +65,7 @@ pub fn open(url: String, start: f64) -> (Player, Receiver<Result<Frame, String>>
 struct Playback {
     seek_id: u64,
     preview_end: Option<f64>,
+    paused_seek: Option<f64>,
 }
 
 impl Playback {
@@ -91,10 +92,12 @@ impl Playback {
                 }
             }
         }
+        self.paused_seek = if paused { seek.or(self.paused_seek) } else { None };
         (paused, seek)
     }
 
-    fn frame(&self, buffer: image::RgbaImage, position: f64, paused: bool) -> Frame {
+    fn frame(&self, buffer: image::RgbaImage, reported: f64, paused: bool) -> Frame {
+        let position = self.paused_seek.unwrap_or(reported);
         Frame { pixels: into_render_image(buffer), position, paused, seek_id: self.seek_id }
     }
 }
