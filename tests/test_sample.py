@@ -1,25 +1,23 @@
 import json
-import os
 import socket
 import subprocess
 import sys
-import tempfile
 
 import pytest
 
 from conftest import make_session, needs_ffmpeg
-from pepite.config import Config
-from pepite.sample import run_sample
+
+SAMPLE = [sys.executable, "-m", "pepite", "desktop", "--sample"]
 
 
 @needs_ffmpeg
-def test_desktop_sample_exports_a_double_kill_and_closes(desk, fakes, monkeypatch, tmp_path):
+def test_desktop_sample_exports_a_double_kill_and_closes(desk, fakes, tmp_path):
     original = make_session(desk.root)
-    cfg = Config.from_env({**desk.env(), "PEPITE_PORT": "1", "PEPITE_T3_PROJECT": "real"})
-    monkeypatch.setenv("PEPITE_PORT", "1")
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    env = dict(desk.env(), PEPITE_PORT="1", PEPITE_T3_PROJECT="real", TMPDIR=str(scratch))
+    for tool in ("systemctl", "systemd-run", "gpu-screen-recorder"):
+        fakes(tool, '#!/bin/sh\ntouch "$CALLS/capture"\nexit 1\n')
     fakes("pepite-desktop", f"#!{sys.executable}\n" + """
 import json
 import os
@@ -47,9 +45,10 @@ assert not api("prompt", {"id": project["id"], "rev": project["rev"]})["target"]
 Path(os.environ["CALLS"], "desktop").write_text(json.dumps([port, state, timeline, clip]))
 raise SystemExit(17)
 """)
-    assert run_sample(cfg, "pepite-desktop") == 17
+    result = subprocess.run(SAMPLE, env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 17, result.stderr
+    assert not (fakes.calls / "capture").exists()
     port, state, timeline, clip = json.loads((fakes.calls / "desktop").read_text())
-    assert os.environ["PEPITE_PORT"] == "1"
     with pytest.raises(ConnectionRefusedError):
         socket.create_connection(("127.0.0.1", port), timeout=1)
     assert not list(scratch.iterdir())
@@ -73,17 +72,19 @@ raise SystemExit(17)
     assert set(codecs.splitlines()) == {"h264", "aac"}
 
 
-@pytest.mark.parametrize("missing", ["ffmpeg", "ffprobe"])
-def test_sample_reports_missing_tools(desk, fakes, monkeypatch, tmp_path, missing):
-    if missing == "ffprobe":
-        fakes("ffmpeg", "#!/bin/sh\nexit 1\n")
-    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    with pytest.raises(RuntimeError, match=missing):
-        run_sample(Config.from_env(desk.env()), "pepite-desktop")
+@pytest.mark.parametrize("missing", ["pepite-desktop", "ffmpeg", "ffprobe"])
+def test_sample_reports_missing_tools(desk, fakes, tmp_path, missing):
+    for tool in {"pepite-desktop", "ffmpeg", "ffprobe"} - {missing}:
+        fakes(tool, "#!/bin/sh\nexit 1\n")
+    env = dict(desk.env(), PATH=str(tmp_path / "bin"))
+    result = subprocess.run(SAMPLE, env=env, capture_output=True, text=True, timeout=5)
+    assert result.returncode and missing in result.stderr and "Traceback" not in result.stderr
 
 
 def test_sample_reports_encoder_error(desk, fakes):
+    fakes("pepite-desktop", "#!/bin/sh\nexit 1\n")
     fakes("ffmpeg", "#!/bin/sh\necho 'Unknown encoder libx264' >&2\nexit 1\n")
     fakes("ffprobe", "#!/bin/sh\nexit 1\n")
-    with pytest.raises(RuntimeError, match="Unknown encoder libx264"):
-        run_sample(Config.from_env(desk.env()), "pepite-desktop")
+    result = subprocess.run(SAMPLE, env=desk.env(), capture_output=True, text=True, timeout=5)
+    assert result.returncode and "Unknown encoder libx264" in result.stderr
+    assert "Traceback" not in result.stderr

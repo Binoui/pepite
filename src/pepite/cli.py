@@ -18,6 +18,7 @@ USAGE = """usage: pepite <command>
   autostart   start the recorder and Pépite in the background (only on $PEPITE_HOST, if set)
   open        open Clipper in the browser without starting capture (Alt+F10)
   desktop     open the optional native Clipper without starting capture
+  desktop --sample   try a synthetic WoW double kill in a private desktop window
   tag         tag this moment of the live session, right after a play worth clipping (Alt+F12)
   split       start a new part of the live session; no gap, it is only a mark (Alt+F11)
   retag       add the game's moments to clips that were exported without them
@@ -137,10 +138,16 @@ def main() -> None:
                 subprocess.run([binary, f"http://127.0.0.1:{cfg.port}/#quick"], check=True)
             except (OSError, subprocess.CalledProcessError) as e:
                 sys.exit(f"Cannot launch xdg-open ({e}).")
-        case ["desktop"]:
+        case ["desktop"] | ["desktop", "--sample"]:
             binary = shutil.which("pepite-desktop")
             if not binary:
                 sys.exit("Install pepite-desktop first. See the native Clipper instructions in the README.")
+            if sys.argv[2:]:
+                from .sample import run_sample
+                try:
+                    sys.exit(run_sample(cfg, binary))
+                except (OSError, RuntimeError) as e:
+                    sys.exit(f"Cannot open the sample. {e}")
             ensure_editor(cfg)
             try:
                 os.execl(binary, binary)
