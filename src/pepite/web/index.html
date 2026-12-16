@@ -89,7 +89,9 @@
         <div>Matching saves parsed events, including player names, in the local import folder. Names may appear in exported JSON.</div>
       </div>
       <div class="savedClip" id="savedClip" hidden>
-        <span></span><button class="b" id="editSaved">Open in Studio</button>
+        <span></span>
+        <button class="b" id="showInFolder" type="button">Show in folder</button>
+        <button class="b" id="editSaved">Open in Studio</button>
       </div>
       <div class="chips" id="chips" role="group" aria-label="Kinds of moments to list"></div>
       <div class="mhint" id="momentHint">Click to play · N next · Shift+N previous</div>
@@ -143,7 +145,7 @@
           <button class="b" id="setIn" type="button">Set start <kbd>I</kbd></button>
           <button class="b" id="setOut" type="button">Set end <kbd>O</kbd></button>
           <button class="b" id="last30" type="button" title="Select the 30 seconds before the playhead">Last 30 s <kbd>B</kbd></button>
-          <button class="b" id="playSel" type="button">Preview clip <kbd>P</kbd></button>
+          <button class="b" id="playSel" type="button"><span id="previewLabel">Preview clip</span> <kbd>P</kbd></button>
           <button class="b" id="clipTag" type="button" hidden>Clip next tag <kbd>T</kbd></button>
         </div>
         <div class="cgroup cview">
@@ -155,6 +157,11 @@
         </div>
       </div>
       <div class="row exportbar">
+        <div class="cgroup exportMode" role="group" aria-label="Export mode" aria-describedby="modeHint">
+          <button class="b" id="exactCut" type="button" aria-pressed="true">Exact cut</button>
+          <button class="b" id="fastCopy" type="button" aria-pressed="false">Fast copy</button>
+          <span id="modeHint" aria-live="polite"></span>
+        </div>
         <div class="selinfo">
           <span class="range" id="range"></span>
           <button class="b quiet" id="clearSel" type="button" hidden>Clear <kbd>Esc</kbd></button>
@@ -253,7 +260,7 @@
         <dt><kbd>I</kbd> <kbd>O</kbd></dt><dd>start and end of the clip, at the playhead</dd>
         <dt><kbd>B</kbd></dt><dd>the 30 s before the playhead</dd>
         <dt>Drag</dt><dd>the gold grips to adjust</dd>
-        <dt><kbd>P</kbd></dt><dd>play the clip</dd>
+        <dt><kbd>P</kbd></dt><dd>preview the clip, including extra footage with Fast copy</dd>
         <dt><kbd>T</kbd></dt><dd>select up to 30 seconds before the next tag and 2 after it</dd>
         <dt><kbd>Esc</kbd></dt><dd>clear the clip (<kbd>Ctrl</kbd>+<kbd>Z</kbd> brings it back)</dd>
         <dt id="keepKey"><kbd>K</kbd></dt><dd id="keepHelp">keep the selected range so rotation never deletes it ("Let it go" in its open view undoes this)</dd>

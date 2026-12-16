@@ -5,6 +5,7 @@ import { s, emit, setDur } from './state.js';
 
 export const v = $('v');
 let hls = null;
+let stopTimer;
 let stopAt = null;   // where playback of the clip stops
 let startAt = null;  // where to start once the video knows its length
 
@@ -41,8 +42,13 @@ export function load(url, at) {
 }
 
 const play = () => { const p = v.play(); if (p) p.catch(() => {}); };
-export const togglePlay = () => { if (!s.dur) return; if (v.paused) play(); else v.pause(); };
+export function togglePlay() {
+  if (!s.dur) return;
+  s.pendingPreview = null;
+  if (v.paused) play(); else v.pause();
+}
 export function seek(t, cue = null) {
+  s.pendingPreview = null;
   stopAt = null;
   s.cue = cue;
   v.currentTime = Math.min(s.dur, Math.max(0, t));
@@ -61,10 +67,21 @@ v.addEventListener('loadedmetadata', () => {
 v.addEventListener('durationchange', () => { if (isFinite(v.duration) && !hls) setDur(v.duration); });
 v.addEventListener('error', () => { if (!hls && s.cur) message('This browser could not play the video.'); });
 v.addEventListener('click', togglePlay);
-v.addEventListener('timeupdate', () => {
-  if (stopAt != null && v.currentTime >= stopAt) { v.pause(); stopAt = null; }
-  emit('time');
-});
+function checkPreviewEnd() {
+  clearTimeout(stopTimer);
+  if (stopAt == null) return;
+  const remaining = stopAt - v.currentTime;
+  if (remaining <= 0) {
+    const end = stopAt;
+    stopAt = null;
+    v.pause();
+    v.currentTime = end;
+  } else if (!v.paused) {
+    stopTimer = setTimeout(checkPreviewEnd, Math.max(5, remaining * 1000));
+  }
+}
+v.addEventListener('timeupdate', () => { checkPreviewEnd(); emit('time'); });
+v.addEventListener('playing', checkPreviewEnd);
 v.addEventListener('play', () => emit('time'));
 v.addEventListener('pause', () => emit('time'));
 setInterval(() => { if (!v.paused) emit('time'); }, 100);

@@ -86,9 +86,10 @@
 .clipNote { margin-top: 4px; color: var(--subtle); font-size: 13px; }
 .selection { position: sticky; bottom: 0; padding: 15px 0; border-top: 1px solid var(--line); background: var(--bg); }
 #newProject { margin-left: auto; }
-.savedClip { margin: 0 14px 5px; padding: 10px 0; border-block: 1px solid var(--edge); color: var(--saved); font-size: 12px; }
-.savedClip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.savedClip button.b { margin-left: auto; padding: 6px 8px; }
+.savedClip { margin: 0 14px 5px; padding: 10px 0; border-block: 1px solid var(--edge); color: var(--saved); font-size: 12px;
+  flex-wrap: wrap; gap: 6px; }
+.savedClip span { flex-basis: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.savedClip button.b { padding: 5px 8px; }
 .workspace input[type=text], .workspace input[type=search], .workspace textarea, .workspace select {
   display: block; width: 100%; min-width: 0; background: var(--panel); border: 1px solid var(--edge);
   padding: 10px 11px; font: inherit; font-size: 14px; font-weight: 400; color: var(--text); border-radius: 7px;

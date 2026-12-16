@@ -29,7 +29,26 @@ export function clearSel() { if (s.sel.a != null) setSel(null, null); }
 export function undo(redo) {
   if (!undoSel(redo)) toast(redo ? 'Nothing to redo.' : 'No earlier clip to bring back.');
 }
-export function playSel() { if (hasClip()) playSpan(s.sel.a, Math.min(s.sel.b, s.dur)); }
+
+function selectedClip() {
+  return { name: s.cur.name, part: s.cur.part, start: s.sel.a, end: s.sel.b, mode: s.exportMode };
+}
+
+export async function playSel() {
+  if (!s.cur || !hasClip() || s.pendingPreview) return;
+  const clip = selectedClip();
+  if (clip.mode === 'exact') return playSpan(clip.start, Math.min(clip.end, s.dur));
+  s.pendingPreview = clip;
+  emit('preview');
+  try {
+    const bounds = await api.previewExport(clip);
+    if (s.pendingPreview === clip) playSpan(bounds.start, bounds.end);
+  } catch (e) {
+    if (s.pendingPreview === clip) toast(`Could not preview Fast copy. ${e.message} Try Exact cut.`, true);
+  } finally {
+    if (s.pendingPreview === clip) { s.pendingPreview = null; emit('preview'); }
+  }
+}
 
 function clipOf(e) {
   const [before, after] = e.kind === 'tag' ? [30, 2] : [20, 4];
@@ -58,37 +77,44 @@ export function clipTag() {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const busy = text => { s.exporting = text; emit('busy'); };
 const busyKeep = text => { s.keeping = text; emit('busy'); };
-async function waitForLive(want, setBusy) {
+async function waitForLive(want, setBusy, clip) {
   // a live clip can end a few seconds past what is on disk: wait for the recorder to write them
-  for (let n = 0; s.cur === want && s.info.live && s.dur < s.sel.b - 0.05 && n < 12; n++) {
+  for (let n = 0; s.cur === want && s.info.live && s.dur < (clip?.end ?? s.sel.b) - 0.05 && n < 12; n++) {
     setBusy('Waiting for the recorder…');
     await sleep(750); if (s.cur === want) await refreshInfo();
   }
   if (s.cur !== want) throw new Error('The session changed before the clip was saved.');
-  const b = Math.min(s.sel.b, s.dur), a = Math.max(0, s.sel.a - (s.sel.b - b));  // recorder still behind: same length, ending where it ends
-  return [a, b];
+  const { start, end, mode } = clip ?? { start: s.sel.a, end: s.sel.b };
+  const b = Math.min(end, s.dur);
+  return [mode === 'exact' ? start : Math.max(0, start - (end - b)), b];
 }
 export async function exportClip() {
   if (isBusy()) return;
   if (!s.cur || !hasClip()) return toast('Set a start (I) and an end (O) first.', true);
-  const same = s.list.clips.find(c => c.session === s.cur.name && (c.part || 0) === s.cur.part &&
-    Math.abs(c.start - s.sel.a) < 0.05 && Math.abs(c.end - s.sel.b) < 0.05);
+  const want = s.cur, clip = selectedClip();
+  if (clip.mode === 'exact' && !s.list.exact_cut) return toast('Restart the updated Pépite service to enable Exact cut.', true);
+  const label = $('label').value, note = $('note').value;
+  const same = s.list.clips.find(c => c.session === clip.name && (c.part || 0) === clip.part &&
+    (c.mode ?? 'fast') === clip.mode && Math.abs(c.start - clip.start) < 0.001 && Math.abs(c.end - clip.end) < 0.001);
   if (same) return toast(`Already saved as ${same.file}`);
-  const want = s.cur;
   busy('Export clip');
   try {
-    const [a, b] = await waitForLive(want, busy);
+    const [start, end] = await waitForLive(want, busy, clip);
     busy('Saving…');
-    const r = await api.exportClip({ name: want.name, part: want.part, start: a, end: b, label: $('label').value, note: $('note').value });
-    toast('Saved ' + r.file);
+    const r = await api.exportClip({ ...clip, start, end, label, note });
+    if ((r.mode ?? 'fast') !== clip.mode) throw new Error('Unexpected export mode. Check the clip before sharing and restart Pépite.');
     if (s.cur !== want) return await refreshList();
+    toast('Saved ' + r.file);
     s.lastSaved = r.file;
-    $('note').value = '';
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    pushSel(); s.sel = { a: null, b: null };  // done: the strip now shows it as a saved clip (Ctrl+Z brings the selection back)
-    emit('sel');
+    emit('saved');
+    if (s.sel.a === clip.start && s.sel.b === clip.end && clip.mode === s.exportMode &&
+        $('label').value === label && $('note').value === note) {
+      $('note').value = '';
+      document.activeElement?.blur();
+      clearSel();
+    }
     await refreshList();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { if (s.cur === want) toast(e.message, true); }
   finally { busy(''); }
 }
 export async function keepRange() {

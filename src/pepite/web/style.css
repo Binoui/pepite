@@ -205,6 +205,11 @@ video { max-width: 100%; max-height: 100%; display: block; cursor: pointer; }
 .cview { margin-left: auto; justify-content: flex-end; }
 .exportbar { margin-top: 10px; padding: 8px 10px; background: rgba(255, 255, 255, .025); border: 1px solid var(--line);
   border-radius: 8px; gap: 8px 12px; }
+.exportMode { flex-basis: 100%; color: var(--dim); font-size: 13px; }
+.exportMode button.b { padding: 4px 9px; }
+.exportMode button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: rgba(232, 176, 74, .1); }
+#modeHint { flex: 1 1 280px; margin-left: 4px; }
+#fastCopy[aria-pressed=true] + #modeHint { color: var(--warn); }
 .selinfo { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .selinfo button.b.quiet { padding: 4px 8px; font-size: 12px; }
 .fields { display: flex; align-items: center; gap: 8px; flex: 1 1 320px; min-width: 0; }

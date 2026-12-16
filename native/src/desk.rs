@@ -10,6 +10,29 @@ pub struct Part {
     pub index: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Exact,
+    #[default]
+    Fast,
+}
+
+pub struct Selection {
+    pub part: Part,
+    pub cut: Cut,
+    pub mode: Mode,
+}
+
+impl Selection {
+    fn body(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.part.name, "part": self.part.index, "mode": self.mode,
+            "start": self.cut.start(), "end": self.cut.end()
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Recording {
     pub part: Part,
@@ -23,6 +46,7 @@ pub struct Recording {
 #[derive(Default)]
 pub struct Library {
     pub inbox: std::path::PathBuf,
+    pub exact_cut: bool,
     pub recordings: Vec<Recording>,
     pub clips: Vec<Clip>,
     pub projects: Vec<Project>,
@@ -45,6 +69,8 @@ pub struct Clip {
     session: String,
     #[serde(default)]
     part: usize,
+    #[serde(default)]
+    mode: Mode,
     pub start: f64,
     pub end: f64,
     #[serde(default)]
@@ -59,11 +85,12 @@ impl Clip {
         self.events.iter().flatten().filter_map(|event| event.get("t")?.as_f64())
     }
 
-    pub fn matches(&self, part: &Part, cut: Cut) -> bool {
-        self.session == part.name
-            && self.part == part.index
-            && (self.start - cut.start()).abs() < 0.05
-            && (self.end - cut.end()).abs() < 0.05
+    pub fn matches(&self, selection: &Selection) -> bool {
+        self.session == selection.part.name
+            && self.part == selection.part.index
+            && self.mode == selection.mode
+            && (self.start - selection.cut.start()).abs() < 0.001
+            && (self.end - selection.cut.end()).abs() < 0.001
     }
 
     pub fn event_count(&self) -> Option<usize> {
@@ -120,6 +147,8 @@ impl Desk {
         struct State {
             #[serde(default)]
             inbox: std::path::PathBuf,
+            #[serde(default)]
+            exact_cut: bool,
             sessions: Vec<Session>,
             clips: Vec<serde_json::Value>,
             #[serde(default)]
@@ -176,7 +205,13 @@ impl Desk {
             }
         }
         let clips = state.clips.into_iter().filter_map(|clip| serde_json::from_value(clip).ok()).collect();
-        Ok(Library { inbox: state.inbox, recordings, clips, projects: state.projects })
+        Ok(Library {
+            inbox: state.inbox,
+            exact_cut: state.exact_cut,
+            recordings,
+            clips,
+            projects: state.projects,
+        })
     }
 
     pub fn media(&self, part: &Part) -> String {
@@ -209,14 +244,18 @@ impl Desk {
             .http
             .post(format!("{}{path}", self.origin))
             .config()
-            .timeout_global(if path == "/api/render" { None } else { Some(Duration::from_secs(60)) })
+            .timeout_global(match path {
+                "/api/render" | "/api/export" => None,
+                "/api/export-preview" => Some(Duration::from_secs(600)),
+                _ => Some(Duration::from_secs(60)),
+            })
             .build()
             .send_json(body)
             .context("Lost contact with Pépite. Check the Library before retrying.")?;
         if !response.status().is_success() {
             let message = response.body_mut().read_json::<Failure>()?.error;
             if message == "unknown endpoint" {
-                bail!("Restart the Pépite service to enable Studio.")
+                bail!("Restart the Pépite service to enable this feature.")
             }
             bail!("{message}");
         }
@@ -280,13 +319,30 @@ impl Desk {
         Ok(result.file)
     }
 
-    pub fn export(&self, part: &Part, cut: Cut, label: &str) -> Result<Clip> {
-        self.post(
-            "/api/export",
-            serde_json::json!({
-                "name":part.name,"part":part.index,"start":cut.start(),"end":cut.end(),"label":label
-            }),
-        )
+    pub fn export(&self, selection: &Selection) -> Result<Clip> {
+        let clip: Clip = self.post("/api/export", selection.body())?;
+        ensure!(
+            clip.mode == selection.mode,
+            "Unexpected export mode. Check the clip before sharing and restart Pépite."
+        );
+        Ok(clip)
+    }
+
+    pub fn export_preview(&self, selection: &Selection) -> Result<(f64, f64)> {
+        #[derive(Deserialize)]
+        struct Span {
+            start: f64,
+            end: f64,
+        }
+        let Span { start, end } = self.post("/api/export-preview", selection.body())?;
+        ensure!(start >= 0. && end > start, "Invalid preview range");
+        Ok((start, end))
+    }
+
+    pub fn show_in_folder(&self, file: &str) -> Result<()> {
+        ensure!(clip_name(file), "Invalid clip name");
+        self.post::<serde::de::IgnoredAny>("/api/show-in-folder", serde_json::json!({"file": file}))?;
+        Ok(())
     }
 }
 
@@ -314,6 +370,29 @@ fn clip_name(file: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_clips_only_block_duplicate_fast_copies() {
+        let mut selection = Selection {
+            part: Part { name: "2026-11-20_20-00-00".into(), index: 1 },
+            cut: Marks::between(1., 5.).cut().unwrap(),
+            mode: Mode::Exact,
+        };
+        let mut data = serde_json::json!({
+            "file": "raid.mp4", "session": selection.part.name, "part": 1, "start": 1., "end": 5.
+        });
+        let legacy: Clip = serde_json::from_value(data.clone()).unwrap();
+        data["mode"] = "exact".into();
+        let exact: Clip = serde_json::from_value(data).unwrap();
+        assert!(exact.matches(&selection));
+        assert!(!legacy.matches(&selection));
+        selection.cut = Marks::between(1. + 1. / 60., 5.).cut().unwrap();
+        assert!(!exact.matches(&selection));
+        selection.cut = Marks::between(1., 5.).cut().unwrap();
+        selection.mode = Mode::Fast;
+        assert!(legacy.matches(&selection));
+        assert!(!exact.matches(&selection));
+    }
 
     #[test]
     fn only_session_ids_can_be_used_as_media_paths() {

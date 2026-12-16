@@ -32,7 +32,9 @@ export const attachLog = (name, { file, sha256 }, index, time, revision) => send
 });
 export const adjustLog = (name, revision, video_t) => call('/api/log-adjust', { name, revision, video_t });
 export const detachLog = (name, revision) => call('/api/log-detach', { name, revision });
-export const exportClip = clip => call('/api/export', clip);  // { name, part, start, end, label, note }
+export const previewExport = clip => call('/api/export-preview', clip);
+export const exportClip = clip => call('/api/export', clip);
+export const showInFolder = file => call('/api/show-in-folder', { file });
 export const keepRange = range => call('/api/keep', range);  // { name, part, start, end }
 export const unkeepSession = name => call('/api/unkeep', { name });
 export const tagNow = () => call('/api/tag', {});

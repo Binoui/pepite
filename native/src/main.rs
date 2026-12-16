@@ -8,7 +8,7 @@ mod ui;
 use std::time::Duration;
 
 use cut::{Drag, Marks, View};
-use desk::{Desk, Library, Moment, Recording};
+use desk::{Desk, Library, Mode, Moment, Recording, Selection};
 use gpui::{prelude::*, *};
 use player::{Command, Frame, Player};
 
@@ -19,11 +19,30 @@ struct Clipper {
     library: Library,
     current: Option<Review>,
     refreshing: Option<Task<()>>,
-    exporting: bool,
-    notice: String,
+    mode: Mode,
+    notice: Notice,
     error: Option<String>,
     track: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     drag: Option<Drag>,
+}
+
+enum Notice {
+    Idle,
+    Saving,
+    Message(String),
+    Saved { file: String, message: String, showing: Option<Task<()>> },
+}
+
+impl Notice {
+    fn saving(&self) -> bool {
+        matches!(self, Self::Saving)
+    }
+
+    fn clear(&mut self) {
+        if !self.saving() {
+            *self = Self::Idle;
+        }
+    }
 }
 
 struct Review {
@@ -40,9 +59,20 @@ struct Review {
     zoom: Option<View>,
     _frames: Task<()>,
     timeline: Option<Task<()>>,
+    probe: Option<Task<()>>,
+    preview_error: Option<String>,
 }
 
 impl Review {
+    fn selection(&self, mode: Mode) -> Option<Selection> {
+        Some(Selection { part: self.recording.part.clone(), cut: self.marks.cut()?, mode })
+    }
+
+    fn cancel_probe(&mut self) {
+        self.probe = None;
+        self.preview_error = None;
+    }
+
     fn view(&self) -> View {
         self.zoom.unwrap_or(View { start: 0., length: self.recording.duration })
     }
@@ -94,8 +124,8 @@ impl Clipper {
             library: Library::default(),
             current: None,
             refreshing: None,
-            exporting: false,
-            notice: String::new(),
+            mode: Mode::Exact,
+            notice: Notice::Idle,
             error: None,
             track: Default::default(),
             drag: None,
@@ -134,7 +164,7 @@ impl Clipper {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.refreshing.is_some() || self.exporting {
+        if self.refreshing.is_some() || self.notice.saving() {
             return;
         }
         let desk = self.desk.clone();
@@ -220,6 +250,8 @@ impl Clipper {
             zoom: None,
             _frames: frames,
             timeline: None,
+            probe: None,
+            preview_error: None,
         });
         self.load_moments(cx);
         cx.notify();
@@ -254,45 +286,106 @@ impl Clipper {
         }));
     }
 
-    fn export(&mut self, cx: &mut Context<Self>) {
+    fn preview(&mut self, cx: &mut Context<Self>) {
         let Some(review) = &mut self.current else { return };
-        let Some(cut) = review.marks.cut() else { return };
-        if self.exporting || review.error.is_some() || review.frame.is_none() {
+        let Some(selection) = review.selection(self.mode) else { return };
+        if review.probe.is_some() || review.error.is_some() || review.frame.is_none() {
             return;
         }
-        let part = review.recording.part.clone();
-        if let Some(saved) = self.library.clips.iter().find(|clip| clip.matches(&part, cut)) {
-            self.notice = format!("Already saved as {}", saved.file);
+        self.notice.clear();
+        review.preview_error = None;
+        if self.mode == Mode::Exact {
+            let cut = selection.cut;
+            review.player.send(Command::Preview { start: cut.start(), end: cut.end() });
+        } else {
+            review.player.send(Command::Pause);
+            let desk = self.desk.clone();
+            let probe = cx.background_spawn(async move { desk.export_preview(&selection) });
+            review.probe = Some(cx.spawn(async move |this, cx| {
+                let result = probe.await;
+                let _ = this.update(cx, |app, cx| {
+                    let Some(review) = &mut app.current else { return };
+                    review.probe = None;
+                    match result {
+                        Ok((start, end)) => review.player.send(Command::Preview { start, end }),
+                        Err(e) => {
+                            review.preview_error = Some(format!("Fast preview failed. {e} Try Exact cut."))
+                        }
+                    }
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    fn show_in_folder(&mut self, cx: &mut Context<Self>) {
+        let Notice::Saved { file, showing, .. } = &mut self.notice else { return };
+        if showing.is_some() {
+            return;
+        }
+        let desk = self.desk.clone();
+        let file = file.clone();
+        let request = cx.background_spawn(async move { desk.show_in_folder(&file) });
+        *showing = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |app, cx| {
+                let Notice::Saved { file, message, showing } = &mut app.notice else { return };
+                *showing = None;
+                *message = match result {
+                    Ok(()) => format!("Selected {file} in folder"),
+                    Err(e) => format!("Cannot show clip in folder. {e}"),
+                };
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn export(&mut self, cx: &mut Context<Self>) {
+        let Some(review) = &mut self.current else { return };
+        let Some(selection) = review.selection(self.mode) else { return };
+        if self.notice.saving() || review.error.is_some() || review.frame.is_none() {
+            return;
+        }
+        if self.mode == Mode::Exact && !self.library.exact_cut {
+            self.notice = Notice::Message("Restart the updated Pépite service to enable Exact cut.".into());
             cx.notify();
             return;
         }
-        let label = review
-            .selected
-            .map(|i| &review.moments[i])
-            .filter(|m| (cut.start()..=cut.end()).contains(&m.t))
-            .map(|m| m.text.clone())
-            .unwrap_or_default();
+        review.cancel_probe();
+        if let Some(saved) = self.library.clips.iter().find(|clip| clip.matches(&selection)) {
+            let text = format!("Already saved as {}", saved.file);
+            if let Notice::Saved { file, message, .. } = &mut self.notice
+                && *file == saved.file
+            {
+                *message = text;
+            } else {
+                self.notice = Notice::Message(text);
+            }
+            cx.notify();
+            return;
+        }
         self.refreshing = None;
         review.player.send(Command::Pause);
-        self.exporting = true;
-        self.notice = "Saving clip…".into();
+        self.notice = Notice::Saving;
         let desk = self.desk.clone();
-        let save = cx.background_spawn(async move { desk.export(&part, cut, &label) });
+        let save = cx.background_spawn(async move { desk.export(&selection) });
         cx.spawn(async move |this, cx| {
             let result = save.await;
             let _ = this.update(cx, |app, cx| {
-                app.exporting = false;
                 match result {
                     Ok(clip) => {
-                        app.notice = format!(
+                        let message = format!(
                             "Saved {}{}",
                             clip.file,
                             if clip.event_count().is_none() { " (game events unavailable)" } else { "" }
                         );
+                        app.notice = Notice::Saved { file: clip.file.clone(), message, showing: None };
                         app.library.clips.insert(0, clip);
                     }
                     Err(e) => {
-                        app.notice = format!("Export failed. {e}");
+                        app.notice = Notice::Message(format!("Export failed. {e}"));
                         app.refresh(cx);
                     }
                 }
@@ -307,6 +400,8 @@ impl Clipper {
         match action {
             Action::Refresh => return self.refresh(cx),
             Action::Export => return self.export(cx),
+            Action::Preview => return self.preview(cx),
+            Action::ShowInFolder => return self.show_in_folder(cx),
             _ => {}
         }
         let Some(r) = &mut self.current else { return };
@@ -315,6 +410,7 @@ impl Clipper {
         }
         let at = r.position();
         let duration = r.recording.duration;
+        r.cancel_probe();
         match action {
             Action::Toggle => r.player.send(Command::Toggle),
             Action::Step(delta) => {
@@ -337,11 +433,7 @@ impl Clipper {
                     r.marks = old;
                 }
             }
-            Action::Preview => {
-                if let Some(cut) = r.marks.cut() {
-                    r.player.send(Command::Preview { start: cut.start(), end: cut.end() });
-                }
-            }
+            Action::ChooseMode(mode) => self.mode = mode,
             Action::Jump(index, clip) => r.moment(index, clip),
             Action::Next(back) => {
                 let index = if back {
@@ -355,11 +447,9 @@ impl Clipper {
                     r.moment(i, false);
                 }
             }
-            Action::Refresh | Action::Export => unreachable!(),
+            Action::Refresh | Action::Export | Action::Preview | Action::ShowInFolder => unreachable!(),
         }
-        if !self.exporting {
-            self.notice.clear();
-        }
+        self.notice.clear();
         cx.notify();
     }
 }
@@ -374,7 +464,9 @@ enum Action {
     Zoom,
     Clear,
     Undo,
+    ChooseMode(Mode),
     Preview,
+    ShowInFolder,
     Jump(usize, bool),
     Next(bool),
     Refresh,
