@@ -2,7 +2,7 @@
 
 Pépite is a local World of Warcraft clip editor for Linux.
 Find a play in a recording, save a clip, and use one or more clips in a Studio project.
-You can [try a sample](#try-a-sample) without WoW or a recorder.
+You can [open your own recording](#open-a-recording) or [try a sample](#try-a-sample) without WoW or a recorder.
 
 - If you enable background recording, `gpu-screen-recorder` records the screen and the game's sound
   in 6 s HLS pieces while a supported game runs.
@@ -28,6 +28,25 @@ This puts `pepite` in `~/.local/bin`. Run `pepite open` for the web editor or
 install the [native Clipper](#native-clipper) and run `pepite desktop`.
 Both commands reuse the local Pépite service or start it through your systemd user session.
 Opening either editor leaves the recorder alone.
+
+## Open a recording
+
+1. Run `pepite open`. If Clipper opens a session, choose **Library**.
+2. Choose **Open recording** or drop one MP4 or MKV onto the Library. Use H.264 video
+   with either no audio or one AAC track. Pépite copies MP4s and remuxes MKVs to MP4
+   without re-encoding.
+3. Press **I** at the start of the play and **O** at the end. Press **P** to preview,
+   then choose **Export clip**. Imported footage has no combat log, so mark the range by hand.
+
+The web and native editors share the copy. You can move the original after import.
+Keep originals outside the recorder folder. Its automatic cleanup still applies to
+timestamped recordings already there.
+
+Copies use extra space under `PEPITE_INBOX/.imports`, outside the recorder's size cap.
+For an MKV, allow twice the file size during import. Pépite removes the temporary MKV
+after it creates the MP4.
+To free that space, open the recording in the web editor and choose **Remove copy**.
+Your original and any clips you exported stay intact.
 
 ## Try a sample
 
@@ -189,6 +208,8 @@ systemctl --user stop pepite pepite-recorder
 ```
 
 Run `pepite autostart` to resume background recording, or open either editor to start only the editor service.
+If you use [native Clipper](#native-clipper), update it with the service. Older versions
+cannot open a Library that contains imported recordings.
 
 Coming from **clipdesk** (the name before 0.2): install as above, then change `clipdesk` to `pepite` in your
 Hyprland lines and `CLIPDESK_` to `PEPITE_` in your settings. Until you do, the old command and the old
@@ -263,6 +284,7 @@ src/pepite/
   cli.py            the pepite command: hotkeys, autostart, the two services
   sample.py         a synthetic WoW recording and a private server for the native Clipper
   config.py         every setting, read once from the environment
+  imports.py        local copies of MP4 and MKV recordings
   store.py          the sessions folder: pieces, parts, splits, tags, pruning (its layout is at the top)
   clock.py          the time bases: wall clock, session, part, clip
   recorder.py       starts and stops gpu-screen-recorder with the game
