@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import time
+import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -111,6 +112,27 @@ def test_clip_from_second_part(desk, media, tmp_path):
     assert desk.get("/api/state").json()["clips"][0]["file"] == clip.name
 
 
+def test_clip_from_import_after_restart(desk, media, tmp_path):
+    desk.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{desk.port}/api/import", (media / "old.mp4").read_bytes(),
+        {"Content-Type": "application/octet-stream", "X-Pepite-Filename": "Raid%20night.mp4"},
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        name = json.load(response)["name"]
+    desk.stop()
+
+    with clipper(desk, tmp_path) as (keys, _):
+        keys("Right", "Right", "i", "l", "o", "ctrl+Return")
+        wait_until(lambda: any(desk.inbox.glob("*.json")))
+    [sidecar] = desk.inbox.glob("*.json")
+    meta = json.loads(sidecar.read_text())
+    assert meta["session"] == name
+    assert (meta["start"], meta["end"]) == pytest.approx((2, 12), abs=0.1)
+    assert meta["events"] == []
+    assert sidecar.with_suffix(".mp4").stat().st_size > 0
+
+
 def dominant(rgb):
     return ("red", "green", "blue")[rgb.index(max(rgb))] if max(rgb) - min(rgb) > 80 else None
 
@@ -120,7 +142,7 @@ def wait_until(predicate):
         if predicate():
             return
         time.sleep(0.08)
-    pytest.fail("Native montage did not reach the expected state")
+    pytest.fail("Native editor did not reach the expected state")
 
 
 def test_native_montage(desk, tmp_path):
