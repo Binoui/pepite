@@ -17,6 +17,12 @@ You can [open your own recording](#open-a-recording) or [try a sample](#try-a-sa
 
 ## Install
 
+On **Arch Linux x86_64**, the [Arch package](packaging/arch/INSTALL.md) installs
+the desktop and web editors together. You can [build the bundle](CONTRIBUTING.md#build-the-arch-package)
+from a checkout. Choose one installation method so the desktop and service stay in sync.
+
+### Install from source with uv
+
 Install `uv` and FFmpeg with `ffprobe`, `libx264` and AAC support. On Arch Linux, run
 
 ```bash
@@ -95,8 +101,9 @@ yay -S gpu-screen-recorder      # AUR
 mkdir -p ~/Videos/wow-sessions
 ```
 
-Add these lines to `~/.config/hypr/hyprland.conf`
-(on Omarchy, `bindings.conf` and `autostart.conf` work too):
+Add these lines to `~/.config/hypr/hyprland.conf`. On Omarchy, `bindings.conf`
+and `autostart.conf` work too. For the Arch package, replace each
+`~/.local/bin/pepite` below with `/usr/bin/pepite`.
 
 ```ini
 env = PEPITE_DIR,/home/YOU/Videos/wow-sessions
@@ -148,7 +155,9 @@ The optional Rust app uses GPUI for the window and libmpv for playback on Waylan
 It reads recordings, tags and game moments from the same local service as the web app.
 Both apps share a Library. The desktop app can also [edit and export montages](#native-studio).
 
-From a checkout, install Rust through rustup. The `native` directory selects the Rust version.
+If you installed the Arch package, run `pepite desktop` and skip the build steps.
+
+To build from a checkout, install Rust through rustup. The `native` directory selects the Rust version.
 You also need a C toolchain, pkg-config, libmpv, libxcb, libxkbcommon with X11 support and a Vulkan driver.
 On Arch, the library packages are `mpv`, `libxcb`, `libxkbcommon` and `libxkbcommon-x11`.
 
@@ -239,6 +248,9 @@ To use a custom `PEPITE_CS2_PORT`, set the same value for setup and the recorder
 </details>
 
 ## Update
+
+For the Arch package, follow the [upgrade and rollback instructions](packaging/arch/INSTALL.md#upgrade-roll-back-or-remove).
+For a uv installation, run the following commands.
 
 ```bash
 uv tool install --reinstall git+https://github.com/Binoui/pepite
