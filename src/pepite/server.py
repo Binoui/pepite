@@ -217,6 +217,14 @@ def remove_import(h, req):
 
 
 @local_json
+def show_in_folder(h, req):
+    if set(req) != {"file"}:
+        raise ValueError("Expected a clip filename.")
+    h.desk.inbox.show_in_folder(req["file"])
+    h.send_json({})
+
+
+@local_json
 def project(h, req):
     h.send_json(h.desk.studio.save(req))
 
@@ -272,6 +280,7 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("POST", rf"/api/log-attach/({IMPORT.pattern})", log_attach),
     ("POST", r"/api/log-adjust", log_adjust),
     ("POST", r"/api/log-detach", log_detach),
+    ("POST", r"/api/show-in-folder", show_in_folder),
     ("POST", r"/api/project", project),
     ("POST", r"/api/sources", sources),
     ("POST", r"/api/montage", save_montage),

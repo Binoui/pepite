@@ -9,6 +9,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import tempfile
 import threading
 from collections.abc import Callable
@@ -48,6 +49,17 @@ class Inbox:
         if p is None:
             raise NotFound("no such clip")
         return p
+
+    def show_in_folder(self, file: str) -> None:
+        clip = self.clip(file).resolve()
+        try:
+            subprocess.run([
+                "gdbus", "call", "--session", "--dest", "org.freedesktop.FileManager1",
+                "--object-path", "/org/freedesktop/FileManager1",
+                "--method", "org.freedesktop.FileManager1.ShowItems", json.dumps([clip.as_uri()]), "",
+            ], check=True, timeout=5, capture_output=True)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise RuntimeError(f"Could not open the file manager. Your clip is at {clip}") from e
 
     def clips(self) -> list[dict]:
         """Every clip's .json, newest first."""
