@@ -122,9 +122,15 @@ class Desk:
         index, offset = (part.index, part.offset) if part else (0, 0.0)
         return {"name": s.name, "part": index, "t": round(t - offset, 3), "count": len(s.tags())}
 
-    def export(self, name: str, index: int, start: float, end: float, label: str, note: str) -> dict:
+    def preview(self, name: str, index: int, start: float, end: float) -> dict:
         s = self.session(name)
-        return export.export(self.inbox, self._timeline_for(s.game), s, s.part(index), start, end, label, note)
+        return asdict(export.preview(s, s.part(index), export.Range(start, end)))
+
+    def export(self, name: str, index: int, start: float, end: float, label: str, note: str,
+               mode: export.Mode = export.Mode.FAST) -> dict:
+        s = self.session(name)
+        marks = export.Range(start, end)
+        return export.export(self.inbox, self._timeline_for(s.game), s, s.part(index), marks, label, note, mode)
 
     def keep(self, name: str, index: int, start: float, end: float) -> dict:
         s = self.store.get(name)
@@ -139,4 +145,4 @@ class Desk:
         return {"name": s.name, "kept": s.kept}
 
     def retag(self) -> None:
-        export.retag(self.inbox, self.store, self.timelines.get)
+        export.retag(self.inbox, self.session, self.timelines.get)

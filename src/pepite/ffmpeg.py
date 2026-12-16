@@ -48,9 +48,9 @@ class CopySpan:
     first_video: float
 
 
-def _cut_args(src: Path, start: float, length: float, mode: Mode) -> list[str]:
+def _cut_args(src: Path, start: float, length: float, mode: Mode, origin: float = 0.0) -> list[str]:
     seek = start if mode == Mode.FAST else int(start)
-    args = [*_QUIET, "-nostdin", "-xerror", "-ss", f"{seek:.6f}", *MP4_INPUT, "-i", str(src),
+    args = [*_QUIET, "-nostdin", "-xerror", "-ss", f"{seek + origin:.6f}", *MP4_INPUT, "-i", str(src),
             "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"]
     if mode == Mode.FAST:
         return [*args, "-t", f"{length:.6f}", "-c", "copy"]
@@ -91,22 +91,23 @@ def copy_span(src: Path, start: float, length: float) -> CopySpan:
     return CopySpan(first, last, video)
 
 
-def _first_video_pts(clip: Path) -> float:
+def video_times(clip: Path) -> tuple[float, float]:
+    """First video packet PTS and container start time, in seconds."""
     result = subprocess.run(["ffprobe", "-v", "error", *MP4_INPUT, "-select_streams", "v:0", "-read_intervals", "%+#1",
-                             "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(clip)],
+                             "-show_entries", "packet=pts_time:format=start_time", "-of", "csv=p=0", str(clip)],
                             capture_output=True, text=True)
     try:
-        pts = float(result.stdout)
-        if result.returncode or not isfinite(pts):
+        pts, start = map(float, result.stdout.splitlines())
+        if result.returncode or not isfinite(pts) or not isfinite(start):
             raise ValueError
-        return pts
+        return pts, start
     except ValueError:
-        raise RuntimeError("Cannot read the first video timestamp in the copied clip.") from None
+        raise RuntimeError("Cannot read the first video timestamp.") from None
 
 
-def cut(src: Path, start: float, length: float, dst: Path, mode: Mode = Mode.FAST) -> float:
+def cut(src: Path, start: float, length: float, dst: Path, mode: Mode = Mode.FAST, origin: float = 0.0) -> float:
     """Write the clip and return the time of the in mark in the output MP4."""
-    args = _cut_args(src, start, length, mode)
+    args = _cut_args(src, start, length, mode, origin)
     if mode == Mode.FAST:
         args += ["-avoid_negative_ts", "make_zero"]
     r = subprocess.run([*args, "-abort_on", "empty_output_stream", "-movflags", "+faststart", str(dst)],
@@ -115,4 +116,5 @@ def cut(src: Path, start: float, length: float, dst: Path, mode: Mode = Mode.FAS
         raise RuntimeError(r.stderr.strip() or "ffmpeg failed")
     if mode == Mode.EXACT:
         return 0.0
-    return _first_video_pts(dst) - copy_span(src, start, length).first_video
+    first, _ = video_times(dst)
+    return first - copy_span(src, start + origin, length).first_video
