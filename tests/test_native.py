@@ -42,8 +42,8 @@ def clipper(desk, tmp_path, *, video=True):
                 count, signature = data.split()
                 return signature if int(count) > 500 else None
 
-            def pixel():
-                rgb = subprocess.check_output(["magick", "import", "-window", window, "-crop", "1x1+730+250",
+            def pixel(x=730):
+                rgb = subprocess.check_output(["magick", "import", "-window", window, "-crop", f"1x1+{x}+250",
                                                "-depth", "8", "rgb:-"], env=env, timeout=5)
                 return dominant(rgb)
 
@@ -140,9 +140,14 @@ def test_native_montage(desk, tmp_path):
         os.utime(sidecar, (T0 + i, T0 + i))
 
     with clipper(desk, tmp_path, video=False) as (keys, pixel):
-        keys("ctrl+2", "ctrl+a", "Return")
+        def green_library_poster():
+            return pixel(x=110) == "green"
+
+        keys("ctrl+2")
+        wait_until(green_library_poster)
+        keys("ctrl+a", "Return")
         wait_until(lambda: pixel() == "blue")
-        keys("alt+Right", "Right", "i", "ctrl+s")
+        keys("alt+Right", "Right", "i", "Escape")
         studio = desk.inbox / "studio"
         wait_until(lambda: list(studio.glob("*/project.json")))
         [project] = studio.glob("*/project.json")
@@ -150,7 +155,8 @@ def test_native_montage(desk, tmp_path):
         cuts = saved["sequence"]
         assert [cut["file"] for cut in cuts] == [names[1], names[0], names[2]]
         assert cuts[1]["start"] == pytest.approx(1, abs=0.1)
-        keys("Escape", "ctrl+o")
+        wait_until(green_library_poster)
+        keys("ctrl+o")
         wait_until(lambda: pixel() == "green")
         keys("space")
         wait_until(lambda: pixel() == "blue")
