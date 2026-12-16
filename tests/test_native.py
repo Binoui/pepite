@@ -95,6 +95,7 @@ def test_clip_from_second_part(desk, media, tmp_path):
             time.sleep(0.1)
     [sidecar] = desk.inbox.glob("*.json")
     meta = json.loads(sidecar.read_text())
+    assert meta["mode"] == "exact"
     assert meta["part"] == 1
     assert meta["start"] == pytest.approx(2, abs=0.1)
     assert meta["end"] == pytest.approx(12, abs=0.1)
@@ -111,8 +112,8 @@ def test_clip_from_second_part(desk, media, tmp_path):
     assert desk.get("/api/state").json()["clips"][0]["file"] == clip.name
 
 
-@pytest.mark.parametrize("paired", [False, True])
-def test_clip_from_import_after_restart(desk, media, tmp_path, paired):
+@pytest.mark.parametrize("paired, mode", [(False, "exact"), (True, "exact"), (True, "fast")])
+def test_clip_from_import_after_restart(desk, media, tmp_path, paired, mode):
     desk.start()
     name = upload(desk, "import", (media / "old.mp4").read_bytes(),
                   **{"X-Pepite-Filename": "Raid%20night.mp4"}).json()["name"]
@@ -128,10 +129,13 @@ def test_clip_from_import_after_restart(desk, media, tmp_path, paired):
     desk.stop()
 
     with clipper(desk, tmp_path) as (keys, _):
+        if mode == "fast":
+            keys("f")
         keys("Right", "Right", "i", "l", "o", "ctrl+Return")
         wait_until(lambda: any(desk.inbox.glob("*.json")))
     [sidecar] = desk.inbox.glob("*.json")
     meta = json.loads(sidecar.read_text())
+    assert meta["mode"] == mode
     assert meta["session"] == name
     assert (meta["start"], meta["end"]) == pytest.approx((2, 12), abs=0.1)
     if paired:

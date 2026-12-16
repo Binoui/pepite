@@ -1,4 +1,4 @@
-use crate::{Action, Clipper, Review, cut::Drag};
+use crate::{Action, Clipper, Mode, Notice, Review, cut::Drag};
 use gpui::{prelude::*, *};
 
 pub(super) const BG: u32 = 0x121316;
@@ -82,6 +82,7 @@ fn button(
 impl Clipper {
     fn library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(r) = &mut self.current {
+            r.cancel_probe();
             r.player.send(crate::Command::Pause);
         }
         let parent = cx.weak_entity();
@@ -110,7 +111,10 @@ impl Clipper {
             (false, "o") => MarkOut,
             (false, "b") => Last30,
             (false, "escape") => Clear,
+            (false, "e") => ChooseMode(Mode::Exact),
+            (false, "f") => ChooseMode(Mode::Fast),
             (false, "p") => Preview,
+            (false, "s") => ShowInFolder,
             (false, "z") => Zoom,
             (false, "n" | "N") => Next(m.shift),
             (false, "r") => Refresh,
@@ -154,9 +158,7 @@ impl Clipper {
                 r.duration > 0. && (!active || self.current.as_ref().is_some_and(|r| r.error.is_some())),
                 |d| {
                     d.on_click(cx.listener(move |app, _, _, cx| {
-                        if !app.exporting {
-                            app.notice.clear();
-                        }
+                        app.notice.clear();
                         app.open(Some(i), cx)
                     }))
                 },
@@ -282,11 +284,10 @@ impl Clipper {
                 self.drag = Some(drag);
             }
             let Some(drag) = self.drag else { return };
+            r.cancel_probe();
             if let Some(marks) = drag.trim(at) {
                 r.marks = marks;
-                if !self.exporting {
-                    self.notice.clear();
-                }
+                self.notice.clear();
             } else {
                 r.selected = None;
             }
@@ -419,17 +420,28 @@ impl Clipper {
                     .child(button(cx, "Set out", hint("O"), MarkOut, ready))
                     .child(button(cx, "Last 30s", hint("B"), Last30, ready)),
             );
+        let mode_button = |mode, title, key| {
+            button(cx, title, key, ChooseMode(mode), ready).when(self.mode == mode, |d| {
+                d.border_1().border_color(rgb(GOLD)).text_color(rgb(GOLD)).bg(rgb(0x302b22))
+            })
+        };
+        let modes = row()
+            .gap_2()
+            .child(mode_button(Mode::Exact, "Exact cut", "E"))
+            .child(mode_button(Mode::Fast, "Fast copy", "F"))
+            .child(
+                label(match self.mode {
+                    Mode::Exact => "Slower. Re-encodes only the selected frames.",
+                    Mode::Fast => "Original quality. May include footage before and after the marks. Press P to preview.",
+                })
+                .flex_1()
+                .min_w_0()
+                .when(self.mode == Mode::Fast, |d| d.text_color(rgb(GOLD))),
+            );
         let actions = row()
             .gap_2()
             .justify_between()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(if self.notice.is_empty() { GOLD } else { LIGHT }))
-                    .child(if self.notice.is_empty() { range } else { self.notice.clone() }),
-            )
+            .child(div().flex_1().min_w_0().truncate().text_color(rgb(GOLD)).child(range))
             .when(r.recording.duration > 60., |d| {
                 d.child(button(
                     cx,
@@ -440,13 +452,19 @@ impl Clipper {
                 ))
             })
             .when(r.marks.start().is_some(), |d| d.child(button(cx, "Clear", hint("Esc"), Clear, true)))
-            .child(button(cx, "Preview", hint("P"), Preview, ready && cut.is_some()))
+            .child(button(
+                cx,
+                if r.probe.is_some() { "Checking…" } else { "Preview" },
+                "P",
+                Preview,
+                ready && cut.is_some() && r.probe.is_none(),
+            ))
             .child(button(
                 cx,
                 "Export clip",
                 hint("Ctrl ↵"),
                 Export,
-                ready && cut.is_some() && !self.exporting,
+                ready && cut.is_some() && !self.notice.saving(),
             ));
         div().size_full().flex().flex_col().child(viewer).child(
             div()
@@ -458,6 +476,7 @@ impl Clipper {
                 .flex_none()
                 .child(controls)
                 .child(self.timeline(r, cx))
+                .child(modes)
                 .child(actions),
         )
     }
@@ -506,22 +525,48 @@ impl Render for Clipper {
                     .child(label(format!("{}", self.library.clips.len())))
                     .on_click(cx.listener(|app, _, w, cx| app.library(w, cx))),
             )
-            .child(button(cx, "Refresh", "R", Action::Refresh, self.refreshing.is_none() && !self.exporting));
+            .child(button(
+                cx,
+                "Refresh",
+                "R",
+                Action::Refresh,
+                self.refreshing.is_none() && !self.notice.saving(),
+            ));
         let mut body = div().flex_1().min_w_0().flex().flex_col();
         if let Some(error) = &self.error {
             body = body.child(div().p_3().bg(rgb(0x492525)).child(error.clone()));
         }
+        let status = match &self.notice {
+            Notice::Idle => None,
+            Notice::Saving => Some("Saving clip…"),
+            Notice::Message(message) | Notice::Saved { message, .. } => Some(message.as_str()),
+        };
+        if let Some(status) = status {
+            let mut banner = row()
+                .flex_none()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .bg(rgb(PANEL))
+                .child(div().flex_1().min_w_0().child(status.to_owned()));
+            if let Notice::Saved { showing, .. } = &self.notice {
+                banner =
+                    banner.child(button(cx, "Show in folder", "S", Action::ShowInFolder, showing.is_none()));
+            }
+            body = body.child(banner);
+        }
         body = if let Some(r) = &self.current {
+            if let Some(error) = &r.preview_error {
+                body = body.child(div().p_3().bg(rgb(0x492525)).child(error.clone()));
+            }
             body.child(self.editor(r, window.viewport_size().width < px(1060.), cx))
         } else {
-            let message = if !self.notice.is_empty() {
-                self.notice.clone()
-            } else if self.refreshing.is_some() {
-                "Loading recordings…".into()
+            let message = if self.refreshing.is_some() {
+                "Loading recordings…"
             } else if self.error.is_some() {
-                "Refresh when the service is running.".into()
+                "Refresh when the service is running."
             } else {
-                "Import a recording with pepite open or try a sample with pepite desktop --sample".into()
+                "Import a recording with pepite open or try a sample with pepite desktop --sample"
             };
             body.child(row().flex_1().justify_center().child(message))
         };
