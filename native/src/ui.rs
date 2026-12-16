@@ -518,7 +518,7 @@ impl Render for Clipper {
             } else if self.error.is_some() {
                 "Refresh when the service is running.".into()
             } else {
-                "Waiting for your first recording…".into()
+                "No recordings yet. Try a sample with pepite desktop --sample".into()
             };
             body.child(row().flex_1().justify_center().child(message))
         };

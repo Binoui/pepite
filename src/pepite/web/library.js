@@ -40,7 +40,9 @@ function item(cls, key, html, onclick) {
 function sessions() {
   const box = $('sessions');
   const clipsOf = (name, part) => s.list.clips.filter(c => c.session === name && (part == null || (c.part || 0) === part)).length;
-  box.innerHTML = s.list.sessions.length ? '' : '<div class="empty">Start a game to record a session. Use Alt+F12 to tag a play.</div>';
+  box.innerHTML = s.list.sessions.length ? '' : `<div class="empty">No sessions yet.
+    <a href="https://github.com/Binoui/pepite#set-up-background-recording" target="_blank" rel="noreferrer">Set up background recording</a>
+    or try a sample with <code>pepite desktop --sample</code> in a terminal.</div>`;
   for (const x of s.list.sessions) {
     const at0 = startDate(x.name), title = `${day(at0)} · ${clock(at0)} <span class="game">${esc(x.game.title)}</span>`;
     if (x.parts.length <= 1) {

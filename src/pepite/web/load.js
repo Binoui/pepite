@@ -61,7 +61,9 @@ async function navigate() {
     s.route = { page: 'library' };
     if (id || target || quick) {
       history.replaceState(null, '', location.pathname);
-      toast(id ? 'Project unavailable.' : quick ? 'No recording to clip yet.' : 'Recording unavailable.', true);
+      if (!quick || sessions.length) {
+        toast(id ? 'Project unavailable.' : quick ? 'No recording to clip yet.' : 'Recording unavailable.', true);
+      }
     }
   }
   $('viewSessions').hidden = s.route.page !== 'library';
