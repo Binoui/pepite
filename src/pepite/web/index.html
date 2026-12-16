@@ -18,6 +18,14 @@
     <section class="recordings">
       <div class="heading"><h2>Sessions</h2><span id="sessionCount"></span></div>
       <div id="disk"></div>
+      <div id="importBox">
+        <input id="recordingFile" type="file" accept=".mp4,.mkv" hidden>
+        <button class="b" id="openRecording" type="button" aria-describedby="importHelp">Open recording</button>
+        <span>or drop a file here</span>
+        <div id="importHelp">Use MP4 or MKV with H.264 video and optional AAC audio.
+          Pépite saves a local copy that takes up disk space. Keep originals outside the recorder folder to avoid automatic deletion.</div>
+        <div id="importStatus" role="status"></div>
+      </div>
       <div id="sessions"></div>
     </section>
     <section class="inbox">
@@ -51,6 +59,7 @@
         <div class="t" id="openTitle"></div>
         <div class="m" id="openMeta"></div>
         <button class="b quiet unkeep" id="unkeep" type="button" hidden>Let it go</button>
+        <button class="b quiet unkeep" id="removeImport" type="button" hidden>Remove copy</button>
       </div>
       <div class="savedClip" id="savedClip" hidden>
         <span></span><button class="b" id="editSaved">Open in Studio</button>
@@ -220,7 +229,7 @@
         <dt><kbd>P</kbd></dt><dd>play the clip</dd>
         <dt><kbd>T</kbd></dt><dd>select up to 30 seconds before the next tag and 2 after it</dd>
         <dt><kbd>Esc</kbd></dt><dd>clear the clip (<kbd>Ctrl</kbd>+<kbd>Z</kbd> brings it back)</dd>
-        <dt><kbd>K</kbd></dt><dd>keep the selected range so rotation never deletes it ("Let it go" in its open view undoes this)</dd>
+        <dt id="keepKey"><kbd>K</kbd></dt><dd id="keepHelp">keep the selected range so rotation never deletes it ("Let it go" in its open view undoes this)</dd>
         <dt><kbd>Enter</kbd></dt><dd>go to the name field; <kbd>Enter</kbd> there saves the clip</dd>
       </dl>
       <h3>In game</h3>

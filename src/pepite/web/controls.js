@@ -5,7 +5,7 @@ import { $, toast } from './dom.js';
 import { dot, tablesOf } from './events.js';
 import { esc, fmt, fmtClip, fmtSpan } from './format.js';
 import { seek, togglePlay, v } from './player.js';
-import { s, clockAt, hasClip, isZoomed, on, span } from './state.js';
+import { s, clockAt, hasClip, isBusy, isImported, isZoomed, on, span } from './state.js';
 
 function draw() {
   const ct = v.currentTime || 0, { dur, sel } = s, has = hasClip(), lone = sel.a != null && sel.b == null;
@@ -20,12 +20,13 @@ function draw() {
   $('clearSel').hidden = sel.a == null;
   for (const id of ['play', 'setIn', 'setOut', 'last30', 'zoom']) $(id).disabled = !dur;
   $('playSel').disabled = !has;
-  const busy = !!(s.exporting || s.keeping);
+  const busy = isBusy();
   $('clearSel').disabled = busy;
   $('export').disabled = !has || busy;
   $('exportLabel').textContent = s.exporting || 'Export clip';
   $('keep').disabled = !has || busy;
   $('keepLabel').textContent = s.keeping || 'Keep';
+  $('removeImport').disabled = busy;
   $('clipTag').hidden = !s.events.some(e => e.kind === 'tag');
   $('playLabel').textContent = v.paused ? 'Play' : 'Pause';
   $('now').hidden = !(s.info && s.info.live);
@@ -37,6 +38,7 @@ function draw() {
 on('*', draw);
 on('list part', () => {
   $('editor').hidden = !s.cur;
+  $('keep').hidden = $('keepKey').hidden = $('keepHelp').hidden = isImported();
 });
 
 $('play').onclick = togglePlay;
@@ -44,6 +46,7 @@ $('setIn').onclick = act.setIn; $('setOut').onclick = act.setOut; $('last30').on
 $('playSel').onclick = act.playSel; $('clipTag').onclick = act.clipTag; $('clearSel').onclick = act.clearSel;
 $('keep').onclick = act.keepRange; $('export').onclick = act.exportClip;
 $('unkeep').onclick = act.unkeepCur;
+$('removeImport').onclick = act.removeImport;
 $('zoom').onclick = act.zoomIn; $('showAll').onclick = act.showAll; $('now').onclick = act.jumpNow;
 $('split').onclick = act.splitNow; $('tagNow').onclick = act.tagNow;
 // a control clicked with the mouse gives the keyboard back, so Space keeps meaning play
