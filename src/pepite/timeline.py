@@ -48,7 +48,21 @@ class Timelines:
 
     def events(self, session: Session, a: float, b: float) -> list[dict]:
         """The game's moments and your tags from session seconds a to b, with t in seconds from a."""
-        evs = self._build(session, session.clock().wall(a), b - a)["moments"]
+        a, b = round(a, 6), round(b, 6)
+        evs = []
+        for part in session.parts():
+            if round(part.offset, 6) >= b or round(part.offset + part.duration, 6) <= a:
+                continue
+            clock = session.clock(part)
+            selected = []
+            for m in self._build(session, clock.wall(0), part.duration)["moments"]:
+                t = round(clock.session(m["t"]), 6)
+                if not a <= t <= b:
+                    continue
+                event = {**m, "t": round(t - a, 3)}
+                if m["t"] != 0 or event not in evs:
+                    selected.append(event)
+            evs.extend(selected)
         evs += [{"t": round(t - a, 3), "kind": "tag"} for t in session.tags() if a <= t <= b]
         return sorted(evs, key=lambda e: e["t"])
 

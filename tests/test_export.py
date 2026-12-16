@@ -47,6 +47,28 @@ def test_export_cuts_a_clip_and_describes_it(desk, media):
     assert not list((desk.root / NAME).glob(".export-*"))  # the joined pieces are cleaned up
 
 
+@pytest.mark.parametrize(("start", "end", "expected"), [
+    (1.5, 10.5, [{"kind": "big", "who": "Pyroblast", "amount": 4850, "t": pytest.approx(5.5, abs=0.15)}]),
+    (10.5, 16.5, []),
+])
+def test_export_preserves_big_hits_from_the_source_part(desk, media, start, end, expected):
+    use_media(media, desk.root, splits=(1,))
+    log = CombatLog(desk.logs, T0 - 5)
+    log.hit(T0 + 2, 9000, crit=True)
+    log.hit(T0 + 12.5, 4850, spell="Pyroblast", crit=True)
+    for i in range(20):
+        log.hit(T0 + 17 + i / 4, 1000 + i, crit=True)
+    log.write()
+    moments = desk.get(f"/api/timeline?name={NAME}&part=1").json()["moments"]
+    assert [(m["kind"], m["t"]) for m in moments] == [("big", 6.5)]
+
+    meta = desk.post("/api/export", {"name": NAME, "part": 1, "start": start, "end": end}).json()
+    clip = desk.inbox / meta["file"]
+    assert length(clip) == pytest.approx(end - start + 0.5, abs=0.15)
+    assert json.loads(clip.with_suffix(".json").read_text()) == meta
+    assert meta["events"] == expected
+
+
 def test_clip_events_keep_their_fields_and_order(desk, media):
     d = use_media(media, desk.root)
     (d / "tags").write_text(f"{T0 + 12:.3f}\n")
@@ -167,6 +189,24 @@ def test_retag_adds_moments_to_clips_exported_without_them(desk, media):
         [kill] = json.loads(sidecar.read_text())["events"]
         assert kill["who"] == "Foe" and abs(kill["t"] - 3.0) <= 0.15
     assert desk.run(RETAG) == ""  # nothing left to do
+
+
+def test_retag_keeps_both_endpoints_and_counts_a_later_split_once(desk, media):
+    session = use_media(media, desk.root)
+    meta = desk.post("/api/export", {"name": NAME, "start": 4.2, "end": 8}).json()
+    sidecar = (desk.inbox / meta["file"]).with_suffix(".json")
+    del meta["events"]
+    sidecar.write_text(json.dumps(meta))
+
+    (session / "splits").write_text("1\n")
+    (session / "tags").write_text(f"{T0 + 8:.3f}\n")
+    log = CombatLog(desk.logs, T0 - 5)
+    log.kill(T0 + 4.2, foe("First")).kill(T0 + 6, foe("Split")).kill(T0 + 8, foe("Last")).write()
+    desk.run(RETAG)
+    events = json.loads(sidecar.read_text())["events"]
+    assert [e.get("who", e["kind"]) for e in events] == ["First", "Split", "Last", "tag"]
+    lead = length(desk.inbox / meta["file"]) - 3.8
+    assert [e["t"] - lead for e in events] == pytest.approx([0, 1.8, 3.8, 3.8], abs=0.05)
 
 
 def test_write_leaves_existing_sidecar_whole_on_encode_error(tmp_path):
