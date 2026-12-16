@@ -124,7 +124,6 @@ impl Clipper {
     fn recording_row(&self, i: usize, cx: &Context<Self>) -> Stateful<Div> {
         let r = &self.library.recordings[i];
         let active = self.current.as_ref().is_some_and(|v| v.recording.part == r.part);
-        let title = r.part.title();
         let part = if r.part.index > 0 { format!("  ·  Part {}", r.part.index + 1) } else { String::new() };
         let game = r.place.as_ref().unwrap_or(&r.game);
         row()
@@ -145,7 +144,8 @@ impl Clipper {
                         div()
                             .font_weight(FontWeight::MEDIUM)
                             .when(active, |d| d.text_color(rgb(GOLD)))
-                            .child(title),
+                            .truncate()
+                            .child(r.title.clone()),
                     )
                     .child(label(format!("{game}{part}")).truncate()),
             )
@@ -480,11 +480,14 @@ impl Render for Clipper {
             .child(div().font_weight(FontWeight::BOLD).text_size(px(19.)).child("Pépite"))
             .child(label("/  Clipper"));
         if let Some(r) = &self.current {
-            header = header.child(div().flex_1().min_w_0().truncate().text_center().child(format!(
-                "{}    ·    {}",
-                r.recording.game,
-                r.recording.part.title()
-            )));
+            header = header.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_center()
+                    .child(format!("{}    ·    {}", r.recording.game, r.recording.title)),
+            );
         } else {
             header = header.child(div().flex_1());
         }
@@ -518,7 +521,7 @@ impl Render for Clipper {
             } else if self.error.is_some() {
                 "Refresh when the service is running.".into()
             } else {
-                "No recordings yet. Try a sample with pepite desktop --sample".into()
+                "Import a recording with pepite open or try a sample with pepite desktop --sample".into()
             };
             body.child(row().flex_1().justify_center().child(message))
         };
