@@ -191,6 +191,24 @@ def test_retag_adds_moments_to_clips_exported_without_them(desk, media):
     assert desk.run(RETAG) == ""  # nothing left to do
 
 
+def test_retag_keeps_both_endpoints_and_counts_a_later_split_once(desk, media):
+    session = use_media(media, desk.root)
+    meta = desk.post("/api/export", {"name": NAME, "start": 4.2, "end": 8}).json()
+    sidecar = (desk.inbox / meta["file"]).with_suffix(".json")
+    del meta["events"]
+    sidecar.write_text(json.dumps(meta))
+
+    (session / "splits").write_text("1\n")
+    (session / "tags").write_text(f"{T0 + 8:.3f}\n")
+    log = CombatLog(desk.logs, T0 - 5)
+    log.kill(T0 + 4.2, foe("First")).kill(T0 + 6, foe("Split")).kill(T0 + 8, foe("Last")).write()
+    desk.run(RETAG)
+    events = json.loads(sidecar.read_text())["events"]
+    assert [e.get("who", e["kind"]) for e in events] == ["First", "Split", "Last", "tag"]
+    lead = length(desk.inbox / meta["file"]) - 3.8
+    assert [e["t"] - lead for e in events] == pytest.approx([0, 1.8, 3.8, 3.8], abs=0.05)
+
+
 def test_write_leaves_existing_sidecar_whole_on_encode_error(tmp_path):
     from pepite import export
 
