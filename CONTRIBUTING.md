@@ -74,3 +74,18 @@ To rebuild from a bundle, extract it into a fresh directory, verify the checksum
 and run `makepkg` beside the supplied PKGBUILD and source archive. See the
 [installation guide](packaging/arch/INSTALL.md) for a sample export, rollback
 and removal. Keep the whole bundle so the source and build recipe stay together.
+
+## Verify the installed package
+
+The [Arch workflow](.github/workflows/arch.yml) tests pull requests, main
+and version tags. It runs the Rust and Python suites against the release build.
+A second job installs the package in a fresh Arch environment. It uploads
+the `pepite-arch-x86_64` bundle only after the installed commands pass.
+Publishing a GitHub Release is a separate step.
+
+To repeat the installation check, copy just `packaging/arch/smoke.py` and
+the bundle to a clean Arch environment. Install the package as described
+in INSTALL.md. Install `xorg-server-xvfb`, `xdotool`, `imagemagick`,
+`ttf-dejavu` and `vulkan-swrast`. Run `/usr/bin/python -I smoke.py` as a
+regular user. The test creates a temporary home, previews a sample under
+Xvfb and decodes three exports, including an import before and after log sync.
