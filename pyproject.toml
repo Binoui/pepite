@@ -17,6 +17,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
+build = ["hatchling>=1.27", "installer"]
 dev = ["pytest>=8"]
 
 [tool.pytest.ini_options]
