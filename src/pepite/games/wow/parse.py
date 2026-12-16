@@ -156,6 +156,8 @@ class Log:
                 return
             # amount, base amount, overkill, school, resisted, blocked, absorbed, critical, glancing, crushing
             amount = int(full[-10])
+            if amount < 0:
+                return
             if mine_out:
                 self.out[sec] = self.out.get(sec, 0) + amount
                 if sf & PLAYER and full[-3] == b"1" and amount > 0:

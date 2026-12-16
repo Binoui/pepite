@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from . import GAME
 from .parse import Log
-from .timeline import Window, _fights, _location, _moments
+from .timeline import Window, _fights, _heat, _location, _moments
 
 MAX_LINE = 65536
 MIN_TIME = datetime.min.replace(tzinfo=timezone.utc).timestamp()
@@ -24,6 +24,8 @@ class Snapshot:
     breaks: tuple[tuple[float, float], ...]
     fights: tuple[tuple[float, float | None, str, bool | None], ...]
     last_at: float
+    out: dict[int, int]
+    inc: dict[int, int]
 
     @classmethod
     def parse(cls, lines: Iterable[bytes]) -> "Snapshot":
@@ -39,12 +41,20 @@ class Snapshot:
             raise ValueError("No matching events found. Choose a WoW combat log with kills, deaths or interrupts.")
         log.moments.sort(key=lambda m: m["at"])
         return cls(tuple(log.moments), tuple(log.crits), tuple(log.zones), tuple(log.breaks),
-                   tuple((a, b, boss, ok) for a, b, boss, ok, _ in log.fights), log.last_at)
+                   tuple((a, b, boss, ok) for a, b, boss, ok, _ in log.fights), log.last_at, log.out, log.inc)
 
     @classmethod
     def restore(cls, data: dict) -> "Snapshot":
         def time(t: object) -> bool:
             return type(t) in (float, int) and MIN_TIME <= t < MAX_TIME
+
+        def activity(series: dict) -> dict[int, int]:
+            if not isinstance(series, dict) or not all(type(v) is int and v >= 0 for v in series.values()):
+                raise ValueError
+            values = {int(k): v for k, v in series.items()}
+            if not all(time(t) for t in values):
+                raise ValueError
+            return values
 
         moments = tuple(data["moments"])
         for m in moments:
@@ -60,7 +70,8 @@ class Snapshot:
                 and all(time(a) and isinstance(s, str) and ((b is None and ok is None) or
                         (time(b) and type(ok) is bool)) for a, b, s, ok in fights)):
             raise ValueError
-        return cls(moments, crits, zones, breaks, fights, data["last_at"])
+        return cls(moments, crits, zones, breaks, fights, data["last_at"],
+                   activity(data["out"]), activity(data["inc"]))
 
     def choice(self, index: int) -> dict:
         moment = self.moments[index]
@@ -95,5 +106,5 @@ class Pair:
         w = Window(origin + elapsed, duration)
         logs = [self.snapshot]
         location = _location(logs, w)
-        return {"lanes": {"where": location, "bosses": _fights(logs, w)},
+        return {"lanes": {"where": location, "bosses": _fights(logs, w), "action": _heat(logs, w)},
                 "moments": _moments(logs, w, location, [])}

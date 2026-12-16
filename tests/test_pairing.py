@@ -59,6 +59,7 @@ def recording(desk, media):
 @pytest.fixture
 def source(tmp_path):
     log = CombatLog(tmp_path, T0).seen(T0 + 1, friend("Private"))
+    log.hit(T0 + 51, -1).hit(T0 + 52, 420).taken(T0 + 54, 80)
     log.kill(T0 + 50, foe("Ash")).kill(T0 + 56, foe("Ember")).interrupt(T0 + 63, foe("Gale"))
     return log.write()
 
@@ -94,6 +95,8 @@ def test_pair_adjust_restart_export_and_disconnect(desk, recording, source):
     assert row["parts"][0]["summary"]["counts"][0]["n"] == 2
     timeline = desk.get(timeline_url).json()
     assert timeline["game"] == "wow"
+    action = next(lane for lane in timeline["lanes"] if lane["id"] == "action")
+    assert action["up"][5] == 420 and action["down"][7] == 80
     assert [(m["t"], m["text"]) for m in timeline["moments"]] == [
         (4.25, "Killed Ash"), (10.25, "Double kill: Ember"), (17.25, "Interrupted Gale's Holy Light")]
     adjusted = edit(desk, name, sync["revision"], video_t=15).json()["sync"]

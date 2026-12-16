@@ -101,7 +101,7 @@ def _group(logs: list[Log], w: Window) -> list[dict]:
             for g in out]
 
 
-def _heat(logs: list[Log], w: Window) -> dict:
+def _heat(logs: list[Log] | list[Snapshot], w: Window) -> dict:
     """Your output and the damage you took, per second of the window."""
     n = max(0, int(w.dur) + 1)
     out, taken = [0] * n, [0] * n
