@@ -61,6 +61,44 @@ pub fn open(url: String, start: f64) -> (Player, Receiver<Result<Frame, String>>
     (player, frames)
 }
 
+#[derive(Default)]
+struct Playback {
+    seek_id: u64,
+    preview_end: Option<f64>,
+}
+
+impl Playback {
+    fn apply(
+        &mut self,
+        mut paused: bool,
+        commands: impl IntoIterator<Item = (u64, Command)>,
+    ) -> (bool, Option<f64>) {
+        let mut seek = None;
+        for (id, command) in commands {
+            self.seek_id = id;
+            match command {
+                Command::Toggle => paused = !paused,
+                Command::Pause => paused = true,
+                Command::Seek(at) => {
+                    seek = Some(at);
+                    self.preview_end = None;
+                    paused = true;
+                }
+                Command::Preview { start, end } => {
+                    seek = Some(start);
+                    self.preview_end = Some(end);
+                    paused = false;
+                }
+            }
+        }
+        (paused, seek)
+    }
+
+    fn frame(&self, buffer: image::RgbaImage, position: f64, paused: bool) -> Frame {
+        Frame { pixels: into_render_image(buffer), position, paused, seek_id: self.seek_id }
+    }
+}
+
 fn play(
     url: &str,
     start: f64,
@@ -92,9 +130,8 @@ fn play(
     mpv.observe_property(1, "eof-reached", Format::Flag)?;
     mpv.command(&["loadfile", url])?;
 
-    let mut seek_id = 0;
+    let mut playback = Playback::default();
     let mut loaded = false;
-    let mut preview_end = None;
     let mut on_end = None;
     let mut last: Option<Frame> = None;
     while ready.recv_blocking().is_ok() && !ready.is_closed() && !updates.is_closed() {
@@ -107,7 +144,7 @@ fn play(
                 Event::Shutdown => return Ok(()),
                 Event::PropertyChange { userdata: 1, data: PropertyData::Flag(true), .. } => {
                     // Clearing mpv's end limit leaves it at EOF until the next seek.
-                    on_end = preview_end.take().map(|t| (seek_id, Command::Seek(t)));
+                    on_end = playback.preview_end.take().map(|t| (playback.seek_id, Command::Seek(t)));
                 }
                 _ => {}
             }
@@ -125,8 +162,7 @@ fn play(
             let position = fresh.then(|| mpv.get_property("time-pos")).transpose()?;
             let buffer = draw(&mut render)?;
             if let Some(position) = position {
-                last =
-                    Some(Frame { pixels: into_render_image(buffer), position, paused: was_paused, seek_id });
+                last = Some(playback.frame(buffer, position, was_paused));
                 changed = true;
             }
         }
@@ -137,27 +173,10 @@ fn play(
             let _ = updates.force_send(Ok(frame.clone()));
         }
 
-        let mut paused = was_paused;
-        let mut seek = None;
-        for (id, command) in on_end.take().into_iter().chain(commands.try_iter()) {
-            seek_id = id;
-            match command {
-                Command::Toggle => paused = !paused,
-                Command::Pause => paused = true,
-                Command::Seek(at) => {
-                    seek = Some(at);
-                    preview_end = None;
-                    paused = true;
-                }
-                Command::Preview { start, end } => {
-                    seek = Some(start);
-                    preview_end = Some(end);
-                    paused = false;
-                }
-            }
-        }
+        let batch = on_end.take().into_iter().chain(commands.try_iter());
+        let (paused, seek) = playback.apply(was_paused, batch);
         if let Some(at) = seek {
-            let end = preview_end.map_or_else(|| "none".into(), |end| end.to_string());
+            let end = playback.preview_end.map_or_else(|| "none".into(), |end| end.to_string());
             mpv.set_property("end", end)?;
             mpv.command(&["seek", &at.to_string(), "absolute+exact"])?;
             last = None;
@@ -189,4 +208,36 @@ fn into_render_image(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
         *alpha = 255;
     }
     Arc::new(RenderImage::new([image::Frame::new(pixels)]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paused_seek_survives_late_frames_until_playback_resumes() {
+        let mut playback = Playback::default();
+        let pixels = || image::RgbaImage::new(1, 1);
+
+        playback.apply(true, [(1, Command::Seek(1.))]);
+        playback.apply(true, [(2, Command::Seek(2.))]);
+        let late = playback.frame(pixels(), 1., true);
+        assert_eq!((late.seek_id, late.position), (2, 2.));
+        playback.apply(true, []);
+        assert_eq!(playback.frame(pixels(), 1., true).position + 10., 12.);
+
+        playback.apply(true, [(2, Command::Toggle)]);
+        assert_eq!(playback.frame(pixels(), 4., false).position, 4.);
+        playback.apply(false, [(2, Command::Pause)]);
+        assert_eq!(playback.frame(pixels(), 4.5, true).position, 4.5);
+
+        playback.apply(true, [(3, Command::Seek(12.))]);
+        playback.apply(true, [(4, Command::Preview { start: 2., end: 12. })]);
+        assert_eq!(playback.frame(pixels(), 2.5, false).position, 2.5);
+        playback.apply(false, [(4, Command::Seek(12.))]);
+        assert_eq!(playback.frame(pixels(), 11.9, true).position, 12.);
+
+        playback.apply(true, [(5, Command::Seek(3.)), (5, Command::Toggle)]);
+        assert_eq!(playback.frame(pixels(), 3.5, false).position, 3.5);
+    }
 }
