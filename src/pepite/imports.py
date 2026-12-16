@@ -1,5 +1,6 @@
 """Managed copies of recordings, outside the recorder's rotation."""
 
+import errno
 import json
 import re
 import shutil
@@ -51,6 +52,9 @@ class ImportedRecording(FileSession):
         self.path = folder / "video.mp4"
         self.label = label
 
+    def delete(self) -> None:
+        shutil.rmtree(self.path.parent)
+
     def thumb(self, n: int) -> Path:
         out = self.store.root / f"{n:05d}.jpg"
         if out.is_symlink():
@@ -67,23 +71,27 @@ class Imports:
     def __init__(self, root: Path):
         self.root = root
 
-    def add(self, label: str, chunks: Iterable[bytes]) -> ImportedRecording:
-        if any(c in label for c in "/\\\0\r\n") or not label.lower().endswith((".mp4", ".mkv")):
+    def add(self, label: str, size: int, chunks: Iterable[bytes]) -> ImportedRecording:
+        if any(c in "/\\" or ord(c) < 32 for c in label) or not label.lower().endswith((".mp4", ".mkv")):
             raise ValueError("Choose an MP4 or MKV filename.")
         if self.root.is_symlink():
             raise ValueError("The imports folder cannot be a symbolic link.")
         self.root.mkdir(parents=True, exist_ok=True)
+        remux = label.lower().endswith(".mkv")
+        required = 2 * size if remux else size
+        if required > shutil.disk_usage(self.root).free:
+            raise OSError(errno.ENOSPC, "Not enough space for the recording")
         with tempfile.TemporaryDirectory(dir=self.root, prefix=".upload-") as tmp:
             staging = Path(tmp)
             video = staging / "video.mp4"
-            source = staging / "source.mkv" if label.lower().endswith(".mkv") else video
+            source = staging / "source.mkv" if remux else video
             with source.open("wb") as file:
                 file.writelines(chunks)
-            if source != video:
+            if remux:
                 _check_recording(source, MKV_INPUT)
                 result = subprocess.run([
                     "ffmpeg", "-v", "error", "-nostdin", "-xerror", *MKV_INPUT, "-i", str(source),
-                    "-map", "0", "-c", "copy", str(video),
+                    "-map", "0", "-c", "copy", "-movflags", "+faststart", str(video),
                 ], stderr=subprocess.DEVNULL)
                 if result.returncode:
                     raise ValueError("Cannot remux this MKV recording to MP4.")
@@ -120,4 +128,4 @@ class Imports:
         return out
 
     def remove(self, name: str) -> None:
-        shutil.rmtree(self.get(name).store.root)
+        self.get(name).delete()

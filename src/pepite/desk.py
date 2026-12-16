@@ -7,6 +7,7 @@ from . import export, store
 from .config import Config
 from .games import GAMES
 from .handoff import Handoff
+from .imports import IMPORT, Imports
 from .store import Part, Session
 from .studio import Studio
 from .timeline import Timelines
@@ -23,10 +24,14 @@ class Desk:
         self.cfg = cfg
         self.store = store.Store(cfg.sessions)
         self.inbox = export.Inbox(cfg.inbox)
+        self.imports = Imports(cfg.inbox / ".imports")
         self.studio = Studio(self.inbox)
         self.handoff = Handoff(self.studio, self.inbox, cfg.t3_project)
         self.timelines = {game_id: Timelines(game, cfg) for game_id, game in GAMES.items()}
         self.empty_timeline = Timelines()
+
+    def session(self, name: str) -> Session:
+        return self.imports.get(name) if IMPORT.fullmatch(name) else self.store.get(name)
 
     def _timeline_for(self, game_id: str) -> Timelines:
         return self.timelines.get(game_id, self.empty_timeline)
@@ -57,6 +62,15 @@ class Desk:
         # bytes per hour of play, from the sessions long enough to tell
         long = [s for s in sessions if s["duration"] > 600]
         rate = sum(s["size"] for s in long) / sum(s["duration"] for s in long) * 3600 if long else None
+        for recording in self.imports.sessions():
+            try:
+                row = self._session(recording, recording.path.stat().st_size)
+            except FileNotFoundError:
+                continue
+            row["game"]["title"] = "Imported"
+            row["label"] = recording.label
+            sessions.append(row)
+        sessions.sort(key=lambda row: row["name"], reverse=True)
         return {"sessions": sessions, "clips": [self._clip(c) for c in self.inbox.clips()],
                 "projects": self.studio.projects(),
                 "inbox": str(self.inbox.path), "live": live,
@@ -80,13 +94,13 @@ class Desk:
     def part(self, name: str, index: int) -> dict:
         """What the player needs for one part: where to load it from, where its thumbnails sit, where the
         part sits in its session (offset) and the wall-clock time of its first frame (t0, for clock labels)."""
-        s = self.store.get(name)
+        s = self.session(name)
         p = s.part(index)
         return {"url": s.url(p), "first": p.first, "starts": s.thumb_times(p), "duration": p.duration,
                 "live": p.live, "offset": p.offset, "t0": s.clock(p).wall(0)}
 
     def timeline(self, name: str, index: int) -> dict:
-        s = self.store.get(name)
+        s = self.session(name)
         return self._timeline_for(s.game).of_part(s, s.part(index))
 
     def split(self) -> dict:
@@ -105,7 +119,7 @@ class Desk:
         return {"name": s.name, "part": index, "t": round(t - offset, 3), "count": len(s.tags())}
 
     def export(self, name: str, index: int, start: float, end: float, label: str, note: str) -> dict:
-        s = self.store.get(name)
+        s = self.session(name)
         return export.export(self.inbox, self._timeline_for(s.game), s, s.part(index), start, end, label, note)
 
     def keep(self, name: str, index: int, start: float, end: float) -> dict:
