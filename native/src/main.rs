@@ -8,7 +8,7 @@ mod ui;
 use std::time::Duration;
 
 use cut::{Drag, Marks, View};
-use desk::{Desk, Library, Mode, Moment, Recording, Selection};
+use desk::{Desk, GameTimeline, Library, Mode, Recording, Selection};
 use gpui::{prelude::*, *};
 use player::{Command, Frame, Player};
 
@@ -56,7 +56,7 @@ struct Review {
     player: Player,
     frame: Option<Frame>,
     error: Option<String>,
-    moments: Vec<Moment>,
+    game: GameTimeline,
     moments_error: Option<String>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
@@ -118,7 +118,7 @@ impl Review {
     }
 
     fn moment(&mut self, index: usize, clip: bool) {
-        let event = &self.moments[index];
+        let event = &self.game.moments[index];
         let time = if clip {
             let marks = event.marks(self.recording.duration);
             self.mark(marks);
@@ -216,7 +216,7 @@ impl Clipper {
             && let Some(row) = recordings.iter().find(|row| row.part == review.recording.part)
         {
             review.recording = row.clone();
-            self.load_moments(cx);
+            self.load_timeline(cx);
         } else {
             self.open(recordings.iter().position(|r| r.duration > 0.), cx);
         }
@@ -267,7 +267,7 @@ impl Clipper {
             player,
             frame: None,
             error: None,
-            moments: Vec::new(),
+            game: GameTimeline::default(),
             moments_error: None,
             selected: None,
             scroll: UniformListScrollHandle::new(),
@@ -279,11 +279,11 @@ impl Clipper {
             probe: None,
             preview_error: None,
         });
-        self.load_moments(cx);
+        self.load_timeline(cx);
         cx.notify();
     }
 
-    fn load_moments(&mut self, cx: &mut Context<Self>) {
+    fn load_timeline(&mut self, cx: &mut Context<Self>) {
         let Some(review) = &mut self.current else { return };
         if review.timeline.is_some() {
             return;
@@ -297,12 +297,12 @@ impl Clipper {
                 let Some(review) = &mut app.current else { return };
                 review.timeline = None;
                 match result {
-                    Ok(events) => {
+                    Ok(game) => {
                         review.selected = review.selected.and_then(|i| {
-                            let old = &review.moments[i];
-                            events.iter().position(|e| e.t == old.t && e.kind == old.kind)
+                            let old = &review.game.moments[i];
+                            game.moments.iter().position(|e| e.t == old.t && e.kind == old.kind)
                         });
-                        review.moments = events;
+                        review.game = game;
                         review.moments_error = None;
                     }
                     Err(e) => review.moments_error = Some(e.to_string()),
@@ -468,11 +468,11 @@ impl Clipper {
                 let index = if back {
                     r.selected
                         .map(|n| n.checked_sub(1))
-                        .unwrap_or_else(|| r.moments.iter().rposition(|m| m.t < at))
+                        .unwrap_or_else(|| r.game.moments.iter().rposition(|m| m.t < at))
                 } else {
-                    r.selected.map(|n| n + 1).or_else(|| r.moments.iter().position(|m| m.t > at))
+                    r.selected.map(|n| n + 1).or_else(|| r.game.moments.iter().position(|m| m.t > at))
                 };
-                if let Some(i) = index.filter(|&i| i < r.moments.len()) {
+                if let Some(i) = index.filter(|&i| i < r.game.moments.len()) {
                     r.moment(i, false);
                 }
             }

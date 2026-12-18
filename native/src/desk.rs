@@ -98,6 +98,64 @@ impl Clip {
     }
 }
 
+#[derive(Default, Deserialize)]
+#[serde(from = "TimelineResponse")]
+pub struct GameTimeline {
+    pub moments: Vec<Moment>,
+    pub activity: Vec<Activity>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Activity {
+    pub out: f64,
+    pub taken: f64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TimelineResponse {
+    moments: Vec<Moment>,
+    tags: Vec<f64>,
+    lanes: Vec<Lane>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "id", rename_all = "lowercase")]
+enum Lane {
+    Action {
+        #[serde(default)]
+        up: Vec<f64>,
+        #[serde(default)]
+        down: Vec<f64>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+impl From<TimelineResponse> for GameTimeline {
+    fn from(response: TimelineResponse) -> Self {
+        let TimelineResponse { mut moments, tags, lanes } = response;
+        moments.extend(tags.into_iter().map(|t| Moment { t, kind: "tag".into(), text: "Your tag".into() }));
+        moments.sort_by(|a, b| a.t.total_cmp(&b.t));
+        let activity = lanes.into_iter().find_map(Lane::activity).unwrap_or_default();
+        Self { moments, activity }
+    }
+}
+
+impl Lane {
+    fn activity(self) -> Option<Vec<Activity>> {
+        let Self::Action { up, down } = self else { return None };
+        if up.iter().chain(&down).all(|&value| value == 0.) {
+            return None;
+        }
+        let samples = (0..up.len().max(down.len())).map(|i| Activity {
+            out: up.get(i).copied().unwrap_or_default(),
+            taken: down.get(i).copied().unwrap_or_default(),
+        });
+        Some(samples.collect())
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Moment {
     pub t: f64,
@@ -222,17 +280,8 @@ impl Desk {
         }
     }
 
-    pub fn timeline(&self, part: &Part) -> Result<Vec<Moment>> {
-        #[derive(Deserialize)]
-        struct Timeline {
-            moments: Vec<Moment>,
-            tags: Vec<f64>,
-        }
-        let Timeline { mut moments, tags } =
-            self.get(&format!("/api/timeline?name={}&part={}", part.name, part.index))?;
-        moments.extend(tags.into_iter().map(|t| Moment { t, kind: "tag".into(), text: "Your tag".into() }));
-        moments.sort_by(|a, b| a.t.total_cmp(&b.t));
-        Ok(moments)
+    pub fn timeline(&self, part: &Part) -> Result<GameTimeline> {
+        self.get(&format!("/api/timeline?name={}&part={}", part.name, part.index))
     }
 
     fn post<T: serde::de::DeserializeOwned>(&self, path: &str, body: impl Serialize) -> Result<T> {
@@ -370,6 +419,62 @@ fn clip_name(file: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeline_keeps_part_seconds_and_orders_tags_with_moments() {
+        let game: GameTimeline = serde_json::from_value(serde_json::json!({
+            "lanes": [
+                {"id": "where", "spans": [{"a": 0, "b": 3}]},
+                {"id": "action", "up": [0, 12.5], "down": [0, 3, 7]}
+            ],
+            "moments": [
+                {"t": 2, "kind": "kill", "text": "Ash"},
+                {"t": 1.5, "kind": "death", "text": "Died"}
+            ],
+            "tags": [2, 0.5]
+        }))
+        .unwrap();
+        assert_eq!(
+            game.activity,
+            [
+                Activity { out: 0., taken: 0. },
+                Activity { out: 12.5, taken: 3. },
+                Activity { out: 0., taken: 7. },
+            ]
+        );
+        let moments: Vec<_> = game.moments.iter().map(|m| (m.t, m.kind.as_str(), m.text.as_str())).collect();
+        assert_eq!(
+            moments,
+            [(0.5, "tag", "Your tag"), (1.5, "death", "Died"), (2., "kill", "Ash"), (2., "tag", "Your tag")]
+        );
+    }
+
+    #[test]
+    fn timeline_uses_either_side_of_the_action_lane() {
+        for (lane, expected) in [
+            (serde_json::json!({"id": "action", "up": [4]}), Activity { out: 4., taken: 0. }),
+            (serde_json::json!({"id": "action", "down": [5]}), Activity { out: 0., taken: 5. }),
+        ] {
+            let game: GameTimeline = serde_json::from_value(serde_json::json!({"lanes": [lane]})).unwrap();
+            assert_eq!(game.activity, [expected]);
+        }
+    }
+
+    #[test]
+    fn timeline_has_no_activity_without_nonzero_action_samples() {
+        for mut data in [
+            serde_json::json!({}),
+            serde_json::json!({"lanes": [{"id": "other", "up": [7]}]}),
+            serde_json::json!({"lanes": [{"id": "action"}]}),
+            serde_json::json!({"lanes": [{"id": "action", "up": [0, 0], "down": [0]}]}),
+        ] {
+            data["tags"] = serde_json::json!([1]);
+            let game: GameTimeline = serde_json::from_value(data).unwrap();
+            assert!(game.activity.is_empty());
+            assert_eq!(game.moments.len(), 1);
+            assert_eq!(game.moments[0].kind, "tag");
+        }
+    }
 
     #[test]
     fn legacy_clips_only_block_duplicate_fast_copies() {

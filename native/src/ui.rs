@@ -167,7 +167,7 @@ impl Clipper {
     }
 
     fn moment_row(review: &Review, i: usize, cx: &Context<Self>) -> Stateful<Div> {
-        let moment = &review.moments[i];
+        let moment = &review.game.moments[i];
         let selected = review.selected == Some(i);
         row()
             .id(("moment", i))
@@ -207,7 +207,7 @@ impl Clipper {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
         let n = self.library.recordings.len();
-        let moments = self.current.as_ref().map_or(0, |r| r.moments.len());
+        let moments = self.current.as_ref().map_or(0, |r| r.game.moments.len());
         let mut side = div()
             .flex()
             .flex_col()
@@ -307,8 +307,13 @@ impl Clipper {
 
     fn timeline(&self, review: &Review, cx: &mut Context<Self>) -> Div {
         let view = review.view();
-        let markers: Vec<_> =
-            review.moments.iter().filter(|m| view.contains(m.t)).map(|m| (m.t, color(&m.kind))).collect();
+        let markers: Vec<_> = review
+            .game
+            .moments
+            .iter()
+            .filter(|m| view.contains(m.t))
+            .map(|m| (m.t, color(&m.kind)))
+            .collect();
         let position = review.position();
         let marks = review.marks;
         let track = self.track.clone();
