@@ -87,17 +87,48 @@ def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(desk, media,
 def test_zoom_and_scrub_outside_timeline(desk, media, tmp_path):
     use_media(media, desk.root)
     with clipper(desk, tmp_path) as (keys, _, mouse):
-        mouse(764, 654, "click", "4")
-        mouse(500, 654, "mousedown", "1")
+        mouse(764, 716, "click", "4")
+        mouse(500, 716, "mousedown", "1")
         mouse(764, 600, "mouseup", "1")
         keys("i")
-        mouse(1210, 654, "click", "1")
+        mouse(1210, 716, "click", "1")
         keys("o", "ctrl+Return")
         wait_until(lambda: any(desk.inbox.glob("*.json")))
     [sidecar] = desk.inbox.glob("*.json")
     meta = json.loads(sidecar.read_text())
     assert meta["start"] == pytest.approx(12, abs=0.1)
     assert 12.5 < meta["end"] < 23
+
+
+def test_game_overview_keeps_full_part_when_trimming(desk, media, tmp_path):
+    use_media(media, desk.root)
+    CombatLog(desk.logs, T0 - 5).kill(T0 + 18, foe("Vexen")).taken(T0 + 8, 3200).write()
+    with clipper(desk, tmp_path) as (keys, _, mouse):
+        keys("Right", "Right", "i")
+        mouse(315, 716, "click", "--repeat", "6", "4")
+        mouse(1010, 573, "click", "1")
+        keys("o", "ctrl+Return")
+        wait_until(lambda: any(desk.inbox.glob("*.json")))
+    [sidecar] = desk.inbox.glob("*.json")
+    meta = json.loads(sidecar.read_text())
+    assert meta["start"] == pytest.approx(2, abs=0.1)
+    assert 12 <= meta["end"] < 14
+
+
+def test_browsing_moments_preserves_the_zoomed_cut(desk, media, tmp_path):
+    use_media(media, desk.root)
+    CombatLog(desk.logs, T0 - 5).taken(T0 + 6, 3200).kill(T0 + 20, foe("Vexen")).write()
+    with clipper(desk, tmp_path) as (keys, _, mouse):
+        mouse(590, 604, "click", "1")
+        keys("i", "Right", "Right", "o")
+        mouse(574, 716, "click", "--repeat", "8", "4")
+        keys("n")
+        mouse(574, 716, "click", "1")
+        keys("o", "ctrl+Return")
+        wait_until(lambda: any(desk.inbox.glob("*.json")))
+    [sidecar] = desk.inbox.glob("*.json")
+    meta = json.loads(sidecar.read_text())
+    assert (meta["start"], meta["end"]) == pytest.approx((6, 7), abs=0.1)
 
 
 def test_clip_from_second_part(desk, media, tmp_path):

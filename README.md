@@ -175,13 +175,19 @@ open `native/target/release/pepite-desktop` directly with the same `PEPITE_PORT`
 To keep the binary on your path, run `(cd native && cargo install --locked --path .)`
 and include Cargo's bin directory in `PATH`. **Alt+F10** still opens the web Clipper.
 
-Select a recording part. Click a moment to watch it or **Clip** to select a range.
+Select a recording part. **Game timeline** shows the whole part, even when you zoom in on **Video**.
+Click a marker to watch the lead-in. Click elsewhere on the game timeline to seek.
+The shaded box shows which part of the recording the video ruler covers.
+For WoW, the green bars show damage dealt and healing. The pink bars show damage taken.
+
+Use **Prev** and **Next** in **Moments** to visit each event, including events that share a marker.
+Your cut stays in place. Choose **Clip** beside a moment to select a new range.
 Drag the gold handles or press **I** and **O**. Choose **E** for Exact cut or **F** for
 Fast copy. Press **P** to preview and **Ctrl+Enter** to export. Press **S** to show the
 saved clip in its folder. The 960 × 540 preview uses software rendering. Both
 [export modes](#choose-how-to-export) use the source resolution.
 
-Drag across the timeline to scrub. Turn the mouse wheel to zoom at the pointer.
+Drag across the **Video** ruler to scrub. Turn the mouse wheel to zoom at the pointer.
 When zoomed in, drag the time labels to pan without moving the playhead.
 You can also hold **Shift** and scroll or drag on the timeline.
 Press **Z** to show the whole recording.
@@ -329,7 +335,8 @@ PEPITE_DESKTOP="$PWD/native/target/debug/pepite-desktop" uv run pytest -q
 ```
 native/src/
   main.rs           window lifecycle, recording selection and commands
-  ui.rs             GPUI controls and timeline
+  ui.rs             GPUI controls and video ruler
+  ui/overview.rs    game timeline, combat activity and moment markers
   cut.rs            in and out marks, trim handles and zoom
   desk.rs           the local service API and montage playback URLs
   montage.rs        ordered source ranges, selection and undo history

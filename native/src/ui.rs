@@ -1,3 +1,6 @@
+mod overview;
+pub(super) use overview::Overview;
+
 use crate::{Action, Clipper, Gesture, Mode, Notice, Review, cut::Drag};
 use gpui::{prelude::*, *};
 
@@ -29,6 +32,8 @@ fn color(kind: &str) -> u32 {
         "death" => 0xf67b82,
         "boss" => 0xcda1fc,
         "interrupt" => 0x89bafa,
+        "zone" => 0x8db6ce,
+        "big" | "bomb" => 0xff9f64,
         _ => MUTED,
     }
 }
@@ -167,7 +172,7 @@ impl Clipper {
     }
 
     fn moment_row(review: &Review, i: usize, cx: &Context<Self>) -> Stateful<Div> {
-        let moment = &review.moments[i];
+        let moment = &review.game.moments[i];
         let selected = review.selected == Some(i);
         row()
             .id(("moment", i))
@@ -176,7 +181,7 @@ impl Clipper {
             .pl_4()
             .pr_3()
             .gap_3()
-            .when(selected, |d| d.bg(rgb(HOVER)))
+            .when(selected, |d| d.bg(rgb(0x302b22)).text_color(rgb(GOLD)))
             .hover(|d| d.bg(rgb(0x272a30)))
             .child(div().size(px(7.)).flex_none().rounded_full().bg(rgb(color(&moment.kind))))
             .child(
@@ -207,7 +212,7 @@ impl Clipper {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> Div {
         let n = self.library.recordings.len();
-        let moments = self.current.as_ref().map_or(0, |r| r.moments.len());
+        let moments = self.current.as_ref().map_or(0, |r| r.game.moments.len());
         let mut side = div()
             .flex()
             .flex_col()
@@ -235,8 +240,28 @@ impl Clipper {
                 .max_h(relative(0.36)),
             );
         }
-        side =
-            side.child(div().mt_2().border_t_1().border_color(rgb(LINE)).child(heading("Moments", moments)));
+        let can_jump = |back| self.current.as_ref().is_some_and(|r| r.neighbor(back).is_some());
+        let moment_header = heading("Moments", moments).when(moments > 0, |d| {
+            d.gap_2().child(
+                row()
+                    .flex_1()
+                    .justify_end()
+                    .gap_1()
+                    .child(
+                        button(cx, "Prev", "⇧N", Action::Next(true), can_jump(true))
+                            .px_2()
+                            .h(px(26.))
+                            .text_size(px(12.)),
+                    )
+                    .child(
+                        button(cx, "Next", "N", Action::Next(false), can_jump(false))
+                            .px_2()
+                            .h(px(26.))
+                            .text_size(px(12.)),
+                    ),
+            )
+        });
+        side = side.child(div().mt_2().border_t_1().border_color(rgb(LINE)).child(moment_header));
         if let Some(review) = &self.current {
             if let Some(error) = &review.moments_error {
                 side = side.child(label(error.clone()).px_4().pb_2());
@@ -297,18 +322,14 @@ impl Clipper {
             if let Some(marks) = drag.trim(at) {
                 r.marks = marks;
                 self.notice.clear();
-            } else {
-                r.selected = None;
             }
             r.seek(at);
             cx.notify();
         }
     }
 
-    fn timeline(&self, review: &Review, cx: &mut Context<Self>) -> Div {
+    fn trim_timeline(&self, review: &Review, cx: &mut Context<Self>) -> Div {
         let view = review.view();
-        let markers: Vec<_> =
-            review.moments.iter().filter(|m| view.contains(m.t)).map(|m| (m.t, color(&m.kind))).collect();
         let position = review.position();
         let marks = review.marks;
         let track = self.track.clone();
@@ -319,43 +340,40 @@ impl Clipper {
                     bounds.left()
                         + bounds.size.width * ((time - view.start) / view.length).clamp(0., 1.) as f32
                 };
-                let mut draw = |left, y, width, height, color| {
-                    win.paint_quad(fill(
-                        Bounds::new(point(left, bounds.top() + px(y)), size(width, px(height))),
-                        color,
-                    ));
+                let mut draw = |left, y, width, height, color, radius| {
+                    let rect = Bounds::new(point(left, bounds.top() + px(y)), size(width, px(height)));
+                    win.paint_quad(fill(rect, rgb(color)).corner_radii(px(radius)));
                 };
-                draw(bounds.left(), 8., bounds.size.width, 27., rgb(0x343741));
-                draw(bounds.left(), 8., x(position) - bounds.left(), 27., rgb(0x464b56));
-                for i in 0..=40 {
+                draw(bounds.left(), 9., bounds.size.width, 22., 0x30343d, 4.);
+                draw(bounds.left(), 9., x(position) - bounds.left(), 22., 0x484f5e, 4.);
+                if let Some(cut) = marks.cut() {
+                    let width = x(cut.end()) - x(cut.start());
+                    draw(x(cut.start()), 9., width, 22., 0x6a4c26, 0.);
+                    for y in [9., 29.] {
+                        draw(x(cut.start()), y, width, 2., GOLD, 0.);
+                    }
+                }
+                for i in 0..=48 {
+                    let major = i % 6 == 0;
+                    let time = view.time(i as f64 / 48.);
                     draw(
-                        x(view.time(i as f64 / 40.)),
-                        0.,
+                        x(time),
+                        1.,
                         px(1.),
-                        if i % 5 == 0 { 7. } else { 3. },
-                        rgb(0x656972),
+                        if major { 6. } else { 3. },
+                        if major { MUTED } else { 0x525965 },
+                        0.,
                     );
                 }
-                if let Some(t) = marks.start() {
-                    if let Some(cut) = marks.cut() {
-                        let w = x(cut.end()) - x(t);
-                        draw(x(t), 8., w, 27., rgb(0x755326));
-                        draw(x(t), 8., w, 2., rgb(GOLD));
-                        draw(x(t), 33., w, 2., rgb(GOLD));
-                        if view.contains(cut.end()) {
-                            draw(x(cut.end()) - px(3.), 6., px(4.), 31., rgb(GOLD));
-                        }
-                    }
+                for t in [marks.start(), marks.cut().map(|c| c.end())].into_iter().flatten() {
                     if view.contains(t) {
-                        draw(x(t) - px(1.), 6., px(4.), 31., rgb(GOLD));
+                        draw(x(t) - px(5.), 5., px(10.), 30., GOLD, 3.);
+                        draw(x(t) - px(1.), 14., px(2.), 12., 0x80561d, 1.);
                     }
-                }
-                for (time, color) in markers {
-                    draw(x(time) - px(1.), 17., px(3.), 10., rgb(color));
                 }
                 if view.contains(position) {
-                    draw(x(position) - px(1.), 1., px(2.), 40., rgb(LIGHT));
-                    draw(x(position) - px(4.), 0., px(8.), 5., rgb(LIGHT));
+                    draw(x(position) - px(1.), 1., px(2.), 37., LIGHT, 0.);
+                    draw(x(position) - px(5.), 0., px(10.), 6., LIGHT, 2.);
                 }
             },
         )
@@ -394,7 +412,7 @@ impl Clipper {
                     }
                 }),
             )
-            .child(div().h(px(42.)).cursor_pointer().child(strip))
+            .child(div().h(px(38.)).cursor_pointer().child(strip))
             .child(
                 row()
                     .justify_between()
@@ -403,8 +421,9 @@ impl Clipper {
             )
     }
 
-    fn editor(&self, r: &Review, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn editor(&self, r: &Review, window: &Window, cx: &mut Context<Self>) -> Div {
         use Action::*;
+        let compact = window.viewport_size().width < px(1140.);
         let mut viewer = row().relative().flex_1().min_h_0().w_full().justify_center().bg(rgb(0x08090a));
         let ready = r.error.is_none() && r.frame.is_some();
         let playing = r.frame.as_ref().is_some_and(|f| !f.paused);
@@ -423,92 +442,128 @@ impl Clipper {
             (_, Some(c)) => {
                 format!("{}  to  {}    ·    {:.1} s", precise(c.start()), precise(c.end()), c.length())
             }
-            (Some(start), _) => format!("{}    Set an end at least 0.5 s later", precise(start)),
-            _ => "Mark a start and end, or clip a moment.".into(),
+            (Some(start), _) => format!("In  {}    ·    Set out to finish", precise(start)),
+            _ => "Set in and out, or clip a moment".into(),
         };
         let hint = |key| if compact { "" } else { key };
+        let control = |title, key, action| {
+            button(cx, title, hint(key), action, ready).h(px(29.)).px_2().text_size(px(13.))
+        };
         let controls = row()
-            .justify_between()
             .gap_2()
+            .child(div().mr_1().font_weight(FontWeight::SEMIBOLD).child("Video"))
             .child(
                 row()
-                    .gap_2()
-                    .child(button(cx, "−10s", hint("J"), Step(-10.), ready))
-                    .child(button(cx, if playing { "Pause" } else { "Play" }, hint("Space"), Toggle, ready))
-                    .child(button(cx, "+10s", hint("L"), Step(10.), ready)),
+                    .gap_1()
+                    .child(control("−10s", "J", Step(-10.)))
+                    .child(control(if playing { "Pause" } else { "Play" }, "Space", Toggle).bg(rgb(0x3c414c)))
+                    .child(control("+10s", "L", Step(10.))),
             )
             .child(
                 row()
                     .gap_2()
-                    .child(div().text_size(px(16.)).child(precise(r.position())))
-                    .child(label(format!("/  {}", precise(r.recording.duration)))),
+                    .flex_1()
+                    .justify_center()
+                    .child(
+                        div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(precise(r.position())),
+                    )
+                    .when(!compact, |d| d.child(label(format!("/  {}", precise(r.recording.duration))))),
             )
+            .when(r.recording.duration > 60. || r.zoom.is_some(), |d| {
+                d.child(
+                    control(if r.zoom.is_some() { "Show all" } else { "Zoom" }, "Z", Zoom)
+                        .bg(rgb(PANEL))
+                        .text_color(rgb(0xabc8f6)),
+                )
+            })
             .child(
                 row()
-                    .gap_2()
-                    .child(button(cx, "Set in", hint("I"), MarkIn, ready))
-                    .child(button(cx, "Set out", hint("O"), MarkOut, ready))
-                    .child(button(cx, "Last 30s", hint("B"), Last30, ready)),
+                    .gap_1()
+                    .child(control("Set in", "I", MarkIn))
+                    .child(control("Set out", "O", MarkOut))
+                    .child(control("Last 30s", "B", Last30)),
             );
         let mode_button = |mode, title, key| {
-            button(cx, title, key, ChooseMode(mode), ready).when(self.mode == mode, |d| {
-                d.border_1().border_color(rgb(GOLD)).text_color(rgb(GOLD)).bg(rgb(0x302b22))
-            })
+            control(title, key, ChooseMode(mode))
+                .bg(rgb(BG))
+                .text_color(rgb(MUTED))
+                .when(self.mode == mode, |d| d.text_color(rgb(LIGHT)).bg(rgb(0x3b414d)))
         };
         let modes = row()
-            .gap_2()
+            .rounded_md()
+            .p(px(2.))
+            .bg(rgb(BG))
             .child(mode_button(Mode::Exact, "Exact cut", "E"))
-            .child(mode_button(Mode::Fast, "Fast copy", "F"))
+            .child(mode_button(Mode::Fast, "Fast copy", "F"));
+        let selection = row()
+            .gap_2()
+            .flex_1()
+            .min_w_0()
+            .justify_center()
             .child(
-                label(match self.mode {
-                    Mode::Exact => "Slower. Re-encodes only the selected frames.",
-                    Mode::Fast => "Original quality. May include footage before and after the marks. Press P to preview.",
-                })
-                .flex_1()
-                .min_w_0()
-                .when(self.mode == Mode::Fast, |d| d.text_color(rgb(GOLD))),
-            );
+                div()
+                    .text_size(px(13.))
+                    .truncate()
+                    .text_color(rgb(if r.marks.start().is_some() { GOLD } else { MUTED }))
+                    .child(range),
+            )
+            .when(r.marks.start().is_some(), |d| {
+                d.child(control("Clear", "Esc", Clear).bg(rgb(PANEL)).text_color(rgb(MUTED)))
+            });
         let actions = row()
             .gap_2()
-            .justify_between()
-            .child(div().flex_1().min_w_0().truncate().text_color(rgb(GOLD)).child(range))
-            .when(r.recording.duration > 60. || r.zoom.is_some(), |d| {
-                d.child(button(
+            .child(modes)
+            .child(selection)
+            .child(
+                button(
                     cx,
-                    if r.zoom.is_some() { "Show all" } else { "Zoom" },
-                    hint("Z"),
-                    Zoom,
-                    ready,
-                ))
+                    if r.probe.is_some() { "Checking…" } else { "Preview" },
+                    hint("P"),
+                    Preview,
+                    ready && cut.is_some() && r.probe.is_none(),
+                )
+                .px_2()
+                .text_size(px(13.)),
+            )
+            .child(
+                button(
+                    cx,
+                    "Export clip",
+                    hint("Ctrl ↵"),
+                    Export,
+                    ready && cut.is_some() && !self.notice.saving(),
+                )
+                .text_size(px(13.)),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(viewer)
+            .when(!r.game.moments.is_empty() || !r.game.activity.is_empty(), |d| {
+                d.child(self.game_overview(r, window, cx))
             })
-            .when(r.marks.start().is_some(), |d| d.child(button(cx, "Clear", hint("Esc"), Clear, true)))
-            .child(button(
-                cx,
-                if r.probe.is_some() { "Checking…" } else { "Preview" },
-                "P",
-                Preview,
-                ready && cut.is_some() && r.probe.is_none(),
-            ))
-            .child(button(
-                cx,
-                "Export clip",
-                hint("Ctrl ↵"),
-                Export,
-                ready && cut.is_some() && !self.notice.saving(),
-            ));
-        div().size_full().flex().flex_col().child(viewer).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_4()
-                .bg(rgb(PANEL))
-                .flex_none()
-                .child(controls)
-                .child(self.timeline(r, cx))
-                .child(modes)
-                .child(actions),
-        )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .py_2()
+                    .px_4()
+                    .bg(rgb(PANEL))
+                    .flex_none()
+                    .child(controls)
+                    .child(self.trim_timeline(r, cx))
+                    .child(actions)
+                    .when(self.mode == Mode::Fast, |d| {
+                        d.child(
+                            label(
+                                "Fast copy can include footage outside the marks. Preview before you export.",
+                            )
+                            .text_color(rgb(GOLD)),
+                        )
+                    }),
+            )
     }
 }
 
@@ -589,7 +644,7 @@ impl Render for Clipper {
             if let Some(error) = &r.preview_error {
                 body = body.child(div().p_3().bg(rgb(0x492525)).child(error.clone()));
             }
-            body.child(self.editor(r, window.viewport_size().width < px(1060.), cx))
+            body.child(self.editor(r, window, cx))
         } else {
             let message = if self.refreshing.is_some() {
                 "Loading recordings…"

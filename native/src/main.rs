@@ -5,10 +5,10 @@ mod player;
 mod studio;
 mod ui;
 
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use cut::{Drag, Marks, View};
-use desk::{Desk, Library, Mode, Moment, Recording, Selection};
+use desk::{Desk, GameTimeline, Library, Mode, Recording, Selection};
 use gpui::{prelude::*, *};
 use player::{Command, Frame, Player};
 
@@ -22,7 +22,8 @@ struct Clipper {
     mode: Mode,
     notice: Notice,
     error: Option<String>,
-    track: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    track: Rc<Cell<Bounds<Pixels>>>,
+    overview: ui::Overview,
     drag: Option<Gesture>,
 }
 
@@ -56,7 +57,7 @@ struct Review {
     player: Player,
     frame: Option<Frame>,
     error: Option<String>,
-    moments: Vec<Moment>,
+    game: Rc<GameTimeline>,
     moments_error: Option<String>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
@@ -101,6 +102,7 @@ impl Review {
 
     fn seek(&mut self, time: f64) {
         let time = time.clamp(0., self.recording.duration);
+        self.selected = None;
         self.reveal(time);
         self.player.send(Command::Seek(time));
     }
@@ -117,24 +119,45 @@ impl Review {
         }
     }
 
-    fn moment(&mut self, index: usize, clip: bool) {
-        let event = &self.moments[index];
-        let time = if clip {
-            let marks = event.marks(self.recording.duration);
-            self.mark(marks);
-            marks.start().unwrap_or_default()
-        } else {
-            event.lead_in()
-        };
-        if self.recording.duration > 120. {
-            self.set_view(View::around(time, 60., self.recording.duration));
+    fn neighbor(&self, back: bool) -> Option<usize> {
+        let moments = &self.game.moments;
+        let at = self.position();
+        match (self.selected, back) {
+            (Some(i), true) => i.checked_sub(1),
+            (Some(i), false) => (i + 1 < moments.len()).then_some(i + 1),
+            (None, true) => moments.partition_point(|m| m.t < at).checked_sub(1),
+            (None, false) => {
+                let i = moments.partition_point(|m| m.t <= at);
+                (i < moments.len()).then_some(i)
+            }
         }
-        self.seek(time);
-        self.selected = Some(index);
-        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-        if !clip {
+    }
+
+    fn moment(&mut self, index: usize, clip: bool) {
+        let event = &self.game.moments[index];
+        let duration = self.recording.duration;
+        if clip {
+            let marks = event.marks(duration);
+            self.mark(marks);
+            let start = marks.start().unwrap_or_default();
+            if duration > 120. || self.zoom.is_some() {
+                let middle = marks.cut().map_or(start, |c| start + c.length() / 2.);
+                self.set_view(View::around(middle, 60., duration));
+            }
+            self.seek(start);
+        } else {
+            let time = event.lead_in().min(duration);
+            if self.marks.cut().is_none() {
+                if self.zoom.is_none() && duration > 120. {
+                    self.set_view(View::around(time, 60., duration));
+                }
+                self.reveal(time);
+            }
+            self.player.send(Command::Seek(time));
             self.player.send(Command::Toggle);
         }
+        self.selected = Some(index);
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
     }
 }
 
@@ -153,6 +176,7 @@ impl Clipper {
             notice: Notice::Idle,
             error: None,
             track: Default::default(),
+            overview: Default::default(),
             drag: None,
         };
         let owner = cx.weak_entity();
@@ -216,7 +240,7 @@ impl Clipper {
             && let Some(row) = recordings.iter().find(|row| row.part == review.recording.part)
         {
             review.recording = row.clone();
-            self.load_moments(cx);
+            self.load_timeline(cx);
         } else {
             self.open(recordings.iter().position(|r| r.duration > 0.), cx);
         }
@@ -224,6 +248,7 @@ impl Clipper {
 
     fn open(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
         self.drag = None;
+        self.overview = Default::default();
         if let Some(old) = self.current.take().and_then(|r| r.frame) {
             cx.drop_image(old.pixels, None);
         }
@@ -241,6 +266,7 @@ impl Clipper {
                                 if !frame.paused
                                     && app.drag.is_none()
                                     && review.frame.is_some()
+                                    && (review.selected.is_none() || review.marks.cut().is_none())
                                     && review.zoom.is_some_and(|view| view.contains(review.position()))
                                 {
                                     review.reveal(review.player.position(&frame));
@@ -267,7 +293,7 @@ impl Clipper {
             player,
             frame: None,
             error: None,
-            moments: Vec::new(),
+            game: Rc::default(),
             moments_error: None,
             selected: None,
             scroll: UniformListScrollHandle::new(),
@@ -279,11 +305,11 @@ impl Clipper {
             probe: None,
             preview_error: None,
         });
-        self.load_moments(cx);
+        self.load_timeline(cx);
         cx.notify();
     }
 
-    fn load_moments(&mut self, cx: &mut Context<Self>) {
+    fn load_timeline(&mut self, cx: &mut Context<Self>) {
         let Some(review) = &mut self.current else { return };
         if review.timeline.is_some() {
             return;
@@ -297,12 +323,18 @@ impl Clipper {
                 let Some(review) = &mut app.current else { return };
                 review.timeline = None;
                 match result {
-                    Ok(events) => {
+                    Ok(game) => {
                         review.selected = review.selected.and_then(|i| {
-                            let old = &review.moments[i];
-                            events.iter().position(|e| e.t == old.t && e.kind == old.kind)
+                            let old = &review.game.moments[i];
+                            let same =
+                                |e: &desk::Moment| e.t == old.t && e.kind == old.kind && e.text == old.text;
+                            if game.moments.get(i).is_some_and(same) {
+                                Some(i)
+                            } else {
+                                game.moments.iter().position(same)
+                            }
                         });
-                        review.moments = events;
+                        review.game = Rc::new(game);
                         review.moments_error = None;
                     }
                     Err(e) => review.moments_error = Some(e.to_string()),
@@ -439,10 +471,8 @@ impl Clipper {
         r.cancel_probe();
         match action {
             Action::Toggle => r.player.send(Command::Toggle),
-            Action::Step(delta) => {
-                r.selected = None;
-                r.seek(at + delta);
-            }
+            Action::Step(delta) => r.seek(at + delta),
+            Action::Seek(t) => r.seek(t),
             Action::MarkIn => r.mark(r.marks.mark_in(at, duration)),
             Action::MarkOut => r.mark(r.marks.mark_out(at)),
             Action::Last30 => r.mark(Marks::Empty.mark_out(at)),
@@ -465,14 +495,7 @@ impl Clipper {
             Action::ChooseMode(mode) => self.mode = mode,
             Action::Jump(index, clip) => r.moment(index, clip),
             Action::Next(back) => {
-                let index = if back {
-                    r.selected
-                        .map(|n| n.checked_sub(1))
-                        .unwrap_or_else(|| r.moments.iter().rposition(|m| m.t < at))
-                } else {
-                    r.selected.map(|n| n + 1).or_else(|| r.moments.iter().position(|m| m.t > at))
-                };
-                if let Some(i) = index.filter(|&i| i < r.moments.len()) {
+                if let Some(i) = r.neighbor(back) {
                     r.moment(i, false);
                 }
             }
@@ -487,6 +510,7 @@ impl Clipper {
 enum Action {
     Toggle,
     Step(f64),
+    Seek(f64),
     MarkIn,
     MarkOut,
     Last30,
