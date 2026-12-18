@@ -1,4 +1,4 @@
-use crate::{Action, Clipper, Mode, Notice, Review, cut::Drag};
+use crate::{Action, Clipper, Gesture, Mode, Notice, Review, cut::Drag};
 use gpui::{prelude::*, *};
 
 pub(super) const BG: u32 = 0x121316;
@@ -81,6 +81,7 @@ fn button(
 
 impl Clipper {
     fn library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drag = None;
         if let Some(r) = &mut self.current {
             r.cancel_probe();
             r.player.send(crate::Command::Pause);
@@ -281,9 +282,17 @@ impl Clipper {
                 if !matches!(drag, Drag::Seek) {
                     r.previous.push(r.marks);
                 }
-                self.drag = Some(drag);
+                self.drag = Some(Gesture::Edit(drag));
             }
-            let Some(drag) = self.drag else { return };
+            let drag = match self.drag {
+                None => return,
+                Some(Gesture::Edit(drag)) => drag,
+                Some(Gesture::Pan { origin, down_x }) => {
+                    r.set_view(origin.pan(((down_x - x) / bounds.size.width) as f64, r.recording.duration));
+                    cx.notify();
+                    return;
+                }
+            };
             r.cancel_probe();
             if let Some(marks) = drag.trim(at) {
                 r.marks = marks;
@@ -344,33 +353,54 @@ impl Clipper {
                 for (time, color) in markers {
                     draw(x(time) - px(1.), 17., px(3.), 10., rgb(color));
                 }
-                draw(x(position) - px(1.), 1., px(2.), 40., rgb(LIGHT));
-                draw(x(position) - px(4.), 0., px(8.), 5., rgb(LIGHT));
+                if view.contains(position) {
+                    draw(x(position) - px(1.), 1., px(2.), 40., rgb(LIGHT));
+                    draw(x(position) - px(4.), 0., px(8.), 5., rgb(LIGHT));
+                }
             },
         )
         .size_full();
         div()
             .px_1()
-            .child(
-                div()
-                    .h(px(42.))
-                    .cursor_pointer()
-                    .child(strip)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|app, ev: &MouseDownEvent, _, cx| {
-                            app.scrub(ev.position.x, true, cx);
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, _, cx| {
-                        if app.drag.is_some() {
-                            app.scrub(ev.position.x, false, cx);
-                        }
-                    }))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, _| app.drag = None))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(|app, _, _, _| app.drag = None)),
+            .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
+                let bounds = app.track.get();
+                let width = bounds.size.width;
+                let Some(r) = &mut app.current else { return };
+                if app.drag.is_some() || width <= px(0.) {
+                    return;
+                }
+                let delta = ev.delta.pixel_delta(px(40.));
+                let duration = r.recording.duration;
+                let horizontal = delta.x.abs() > delta.y.abs();
+                let view = if horizontal || ev.modifiers.shift {
+                    let distance = if horizontal { delta.x } else { delta.y };
+                    r.view().pan((-distance / width) as f64, duration)
+                } else {
+                    let fraction = (ev.position.x - bounds.left()) / width;
+                    let factor = (-0.004 * f64::from(delta.y)).exp();
+                    r.view().zoom_at(fraction as f64, factor, duration)
+                };
+                r.set_view(view);
+                cx.notify();
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, ev: &MouseDownEvent, _, cx| {
+                    if ev.modifiers.shift || ev.position.y >= app.track.get().bottom() {
+                        let zoom = app.current.as_ref().and_then(|r| r.zoom);
+                        app.drag = zoom.map(|origin| Gesture::Pan { origin, down_x: ev.position.x });
+                    } else {
+                        app.scrub(ev.position.x, true, cx);
+                    }
+                }),
             )
-            .child(row().justify_between().children((0..=4).map(|i| label(clock(view.time(i as f64 / 4.))))))
+            .child(div().h(px(42.)).cursor_pointer().child(strip))
+            .child(
+                row()
+                    .justify_between()
+                    .when(review.zoom.is_some(), |d| d.cursor_grab())
+                    .children((0..=4).map(|i| label(clock(view.time(i as f64 / 4.))))),
+            )
     }
 
     fn editor(&self, r: &Review, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -442,7 +472,7 @@ impl Clipper {
             .gap_2()
             .justify_between()
             .child(div().flex_1().min_w_0().truncate().text_color(rgb(GOLD)).child(range))
-            .when(r.recording.duration > 60., |d| {
+            .when(r.recording.duration > 60. || r.zoom.is_some(), |d| {
                 d.child(button(
                     cx,
                     if r.zoom.is_some() { "Show all" } else { "Zoom" },
@@ -579,6 +609,15 @@ impl Render for Clipper {
             .text_size(px(14.))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, _, cx| {
+                if !ev.dragging() {
+                    app.drag = None;
+                } else if app.drag.is_some() {
+                    app.scrub(ev.position.x, false, cx);
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, _| app.drag = None))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|app, _, _, _| app.drag = None))
             .child(header)
             .child(row().flex_1().min_h_0().items_stretch().child(self.sidebar(cx)).child(body))
             .into_any_element()

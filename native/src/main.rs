@@ -23,7 +23,13 @@ struct Clipper {
     notice: Notice,
     error: Option<String>,
     track: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
-    drag: Option<Drag>,
+    drag: Option<Gesture>,
+}
+
+#[derive(Clone, Copy)]
+enum Gesture {
+    Edit(Drag),
+    Pan { origin: View, down_x: Pixels },
 }
 
 enum Notice {
@@ -77,12 +83,31 @@ impl Review {
         self.zoom.unwrap_or(View { start: 0., length: self.recording.duration })
     }
 
+    fn set_view(&mut self, view: View) {
+        self.zoom = (view.length < self.recording.duration).then_some(view);
+    }
+
+    fn reveal(&mut self, time: f64) {
+        if let Some(view) = self.zoom
+            && !view.contains(time)
+        {
+            self.set_view(View::around(time, view.length, self.recording.duration));
+        }
+    }
+
     fn position(&self) -> f64 {
         self.frame.as_ref().map_or(0., |f| self.player.position(f)).clamp(0., self.recording.duration)
     }
 
     fn seek(&mut self, time: f64) {
-        self.player.send(Command::Seek(time.clamp(0., self.recording.duration)));
+        let time = time.clamp(0., self.recording.duration);
+        self.reveal(time);
+        self.player.send(Command::Seek(time));
+    }
+
+    fn preview(&mut self, start: f64, end: f64) {
+        self.reveal(start);
+        self.player.send(Command::Preview { start, end });
     }
 
     fn mark(&mut self, marks: Marks) {
@@ -102,7 +127,7 @@ impl Review {
             event.lead_in()
         };
         if self.recording.duration > 120. {
-            self.zoom = Some(View::around(time, self.recording.duration));
+            self.set_view(View::around(time, 60., self.recording.duration));
         }
         self.seek(time);
         self.selected = Some(index);
@@ -213,11 +238,12 @@ impl Clipper {
                         let Some(review) = &mut app.current else { return };
                         match update {
                             Ok(frame) => {
-                                let position = review.player.position(&frame);
-                                if review.zoom.is_some_and(|view| !view.contains(position))
+                                if !frame.paused
                                     && app.drag.is_none()
+                                    && review.frame.is_some()
+                                    && review.zoom.is_some_and(|view| view.contains(review.position()))
                                 {
-                                    review.zoom = Some(View::around(position, review.recording.duration));
+                                    review.reveal(review.player.position(&frame));
                                 }
                                 if let Some(old) = review.frame.take()
                                     && old.pixels.id != frame.pixels.id
@@ -296,7 +322,7 @@ impl Clipper {
         review.preview_error = None;
         if self.mode == Mode::Exact {
             let cut = selection.cut;
-            review.player.send(Command::Preview { start: cut.start(), end: cut.end() });
+            review.preview(cut.start(), cut.end());
         } else {
             review.player.send(Command::Pause);
             let desk = self.desk.clone();
@@ -307,7 +333,7 @@ impl Clipper {
                     let Some(review) = &mut app.current else { return };
                     review.probe = None;
                     match result {
-                        Ok((start, end)) => review.player.send(Command::Preview { start, end }),
+                        Ok((start, end)) => review.preview(start, end),
                         Err(e) => {
                             review.preview_error = Some(format!("Fast preview failed. {e} Try Exact cut."))
                         }
@@ -421,8 +447,11 @@ impl Clipper {
             Action::MarkOut => r.mark(r.marks.mark_out(at)),
             Action::Last30 => r.mark(Marks::Empty.mark_out(at)),
             Action::Zoom => {
-                r.zoom =
-                    if r.zoom.is_some() || duration <= 60. { None } else { Some(View::around(at, duration)) };
+                if r.zoom.is_some() {
+                    r.zoom = None;
+                } else {
+                    r.set_view(View::around(at, 60., duration));
+                }
             }
             Action::Clear => {
                 r.selected = None;
