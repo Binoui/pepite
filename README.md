@@ -401,6 +401,9 @@ The `tag` kind is reserved for your tags. An undeclared kind makes `/api/timelin
 `GET /api/games` gives the page the tables. `GET /api/timeline` gives the page every declared lane in order
 with its text ready to display.
 
+The [WoW addon proposal](docs/wow-addon.md) explores optional installation,
+in-game tags, and battleground events.
+
 ## License
 
 Pépite's own code is available under the [MIT License](LICENSE).
