@@ -32,6 +32,10 @@ def clipper(desk, tmp_path, *, video=True):
             def keys(*strokes):
                 subprocess.run(["xdotool", "key", "--delay", "100", *strokes], env=env, check=True)
 
+            def mouse(x, y, *actions):
+                subprocess.run(["xdotool", "mousemove", "--window", window, str(x), str(y), *actions],
+                               env=env, check=True)
+
             window = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name", "Clipper"],
                                              env=env, timeout=20).splitlines()[0].decode()
             subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
@@ -49,7 +53,7 @@ def clipper(desk, tmp_path, *, video=True):
 
             if video:
                 wait_for_frame(frame)
-            yield keys, frame if video else pixel
+            yield keys, frame if video else pixel, mouse
         finally:
             app.terminate()
             app.wait(timeout=5)
@@ -72,7 +76,7 @@ def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(desk, media,
     playlist = session / "index.m3u8"
     playlist.write_text(playlist.read_text().replace("#EXT-X-ENDLIST", ""))
     (desk.root / ".live").write_text(session.name)
-    with clipper(desk, tmp_path) as (keys, frame):
+    with clipper(desk, tmp_path) as (keys, frame, _):
         keys("l", "l", "l")
         time.sleep(0.5)
         edge = frame()
@@ -80,10 +84,26 @@ def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(desk, media,
         wait_for_frame(frame, edge)
 
 
+def test_zoom_and_scrub_outside_timeline(desk, media, tmp_path):
+    use_media(media, desk.root)
+    with clipper(desk, tmp_path) as (keys, _, mouse):
+        mouse(764, 654, "click", "4")
+        mouse(500, 654, "mousedown", "1")
+        mouse(764, 600, "mouseup", "1")
+        keys("i")
+        mouse(1210, 654, "click", "1")
+        keys("o", "ctrl+Return")
+        wait_until(lambda: any(desk.inbox.glob("*.json")))
+    [sidecar] = desk.inbox.glob("*.json")
+    meta = json.loads(sidecar.read_text())
+    assert meta["start"] == pytest.approx(12, abs=0.1)
+    assert 12.5 < meta["end"] < 23
+
+
 def test_clip_from_second_part(desk, media, tmp_path):
     use_media(media, desk.root, splits=(1,))
     CombatLog(desk.logs, T0 - 5).kill(T0 + 10, foe("Vexen")).write()
-    with clipper(desk, tmp_path) as (keys, frame):
+    with clipper(desk, tmp_path) as (keys, frame, _):
         keys("Right", "Right", "i", "l", "o")
         keys("p")
         first = wait_for_frame(frame)
@@ -128,7 +148,7 @@ def test_clip_from_import_after_restart(desk, media, tmp_path, paired, mode):
         assert attached.status == 200, attached.body
     desk.stop()
 
-    with clipper(desk, tmp_path) as (keys, _):
+    with clipper(desk, tmp_path) as (keys, _, _):
         if mode == "fast":
             keys("f")
         keys("Right", "Right", "i", "l", "o", "ctrl+Return")
@@ -180,7 +200,7 @@ def test_native_montage(desk, tmp_path):
         sidecar.write_text(json.dumps(meta))
         os.utime(sidecar, (T0 + i, T0 + i))
 
-    with clipper(desk, tmp_path, video=False) as (keys, pixel):
+    with clipper(desk, tmp_path, video=False) as (keys, pixel, _):
         def green_library_poster():
             return pixel(x=110) == "green"
 

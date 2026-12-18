@@ -181,8 +181,14 @@ Fast copy. Press **P** to preview and **Ctrl+Enter** to export. Press **S** to s
 saved clip in its folder. The 960 × 540 preview uses software rendering. Both
 [export modes](#choose-how-to-export) use the source resolution.
 
+Drag across the timeline to scrub. Turn the mouse wheel to zoom at the pointer.
+When zoomed in, drag the time labels to pan without moving the playhead.
+You can also hold **Shift** and scroll or drag on the timeline.
+Press **Z** to show the whole recording.
+On recordings longer than a minute, press **Z** again to zoom to one minute.
+
 Use **Space** to play or pause, **←** and **→** to move one second, and **J** and **L**
-to move ten. **N** and **Shift+N** jump between moments. **Z** zooms to a minute.
+to move ten. **N** and **Shift+N** jump between moments.
 **B** selects up to 30 seconds before the playhead. **Ctrl+Z** undoes a trim.
 **R** refreshes the list. An open live part refreshes automatically.
 

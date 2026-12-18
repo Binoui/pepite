@@ -97,9 +97,23 @@ pub struct View {
 }
 
 impl View {
-    pub fn around(t: f64, duration: f64) -> Self {
-        let length = duration.min(60.);
-        Self { start: (t - length / 2.).clamp(0., duration - length), length }
+    fn bounded(start: f64, length: f64, duration: f64) -> Self {
+        let length = length.min(duration);
+        Self { start: start.clamp(0., duration - length), length }
+    }
+
+    pub fn around(t: f64, length: f64, duration: f64) -> Self {
+        Self::bounded(t - length / 2., length, duration)
+    }
+
+    pub fn zoom_at(self, fraction: f64, factor: f64, duration: f64) -> Self {
+        let fraction = fraction.clamp(0., 1.);
+        let length = (self.length * factor).max(5.).min(duration);
+        Self::bounded(self.start + fraction * (self.length - length), length, duration)
+    }
+
+    pub fn pan(self, fractions: f64, duration: f64) -> Self {
+        Self::bounded(self.start + fractions * self.length, self.length, duration)
     }
 
     pub fn contains(self, t: f64) -> bool {
@@ -117,11 +131,36 @@ mod tests {
 
     #[test]
     fn zoom_preserves_part_time_and_clamps_at_the_edges() {
-        let v = View::around(599., 600.);
+        let v = View::around(599., 60., 600.);
         assert_eq!(v.time(0.), 540.);
         assert_eq!(v.time(0.5), 570.);
         assert_eq!(v.time(1.1), 600.);
-        assert_eq!(View::around(1., 600.).time(-1.), 0.);
+        assert_eq!(View::around(1., 60., 600.).time(-1.), 0.);
+    }
+
+    #[test]
+    fn wheel_zoom_keeps_the_pointer_time_and_stops_at_five_seconds_or_the_full_recording() {
+        let full = View { start: 0., length: 24. };
+        let zoom = full.zoom_at(0.75, 0.5, 24.);
+        assert_eq!(zoom.length, 12.);
+        assert_eq!(zoom.time(0.75), 18.);
+        let closest = zoom.zoom_at(0.75, 0.1, 24.);
+        assert_eq!(closest.length, 5.);
+        assert_eq!(closest.time(0.75), 18.);
+        let all = closest.zoom_at(0.75, 10., 24.);
+        assert_eq!((all.start, all.length), (0., 24.));
+        let short = View { start: 0., length: 3. }.zoom_at(0.5, 0.5, 3.);
+        assert_eq!((short.start, short.length), (0., 3.));
+    }
+
+    #[test]
+    fn pan_moves_by_a_fraction_of_the_visible_span_and_stops_at_both_ends() {
+        let view = View::around(12., 8., 24.);
+        assert_eq!(view.pan(0.25, 24.).start, 10.);
+        let left = view.pan(-2., 24.);
+        let right = view.pan(2., 24.);
+        assert_eq!((left.time(0.), left.time(1.)), (0., 8.));
+        assert_eq!((right.time(0.), right.time(1.)), (16., 24.));
     }
 
     #[test]
