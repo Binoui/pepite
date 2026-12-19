@@ -1,6 +1,5 @@
 import json
 import os
-import select
 import signal
 import socket
 import subprocess
@@ -35,6 +34,27 @@ def wait_for(description, check):
     raise TimeoutError(f"Waiting for {description}")
 
 
+@contextmanager
+def xvfb():
+    def accepting():
+        try:
+            owner = int(Path(f"/tmp/.X{number}-lock").read_text())
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.connect(f"/tmp/.X11-unix/X{number}")
+        except (OSError, ValueError):
+            return False
+        return owner == server.pid
+
+    for number in range(200, 220):
+        # -displayfd would skip the X lock files, take over a live desktop's :0 and delete its socket on exit.
+        with running("Xvfb", f":{number}", "-screen", "0", "1440x900x24", "-nolisten", "tcp") as server:
+            wait_for(f"Xvfb :{number}", lambda: server.poll() is not None or accepting())
+            if server.returncode is None:
+                yield f":{number}"
+                return
+    raise RuntimeError("Xvfb did not start on any display from :200 to :219")
+
+
 def check_clip(folder, meta, start, end):
     video = folder / meta["file"]
     assert meta == json.loads(video.with_suffix(".json").read_text()), meta
@@ -51,14 +71,8 @@ def check_clip(folder, meta, start, end):
 
 
 def desktop(folder):
-    with running("Xvfb", "-displayfd", "1", "-screen", "0", "1440x900x24", "-nolisten", "tcp",
-                 stdout=subprocess.PIPE, text=True) as display:
-        if not select.select([display.stdout], [], [], 15)[0]:
-            raise TimeoutError("Waiting for Xvfb")
-        number = display.stdout.readline().strip()
-        if not number.isdecimal():
-            raise RuntimeError("Xvfb did not start")
-        os.environ["DISPLAY"] = f":{number}"
+    with xvfb() as display:
+        os.environ["DISPLAY"] = display
         with running("pepite", "desktop", "--sample") as app:
             window = subprocess.check_output([
                 "xdotool", "search", "--sync", "--onlyvisible", "--name", "Clipper",
