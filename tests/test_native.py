@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from conftest import T0, CombatLog, foe, needs_ffmpeg, upload, use_media
+from smoke import xvfb
 
 BINARY = os.environ.get("PEPITE_DESKTOP")
 pytestmark = [needs_ffmpeg, pytest.mark.skipif(not BINARY, reason="set PEPITE_DESKTOP to test the native Clipper")]
@@ -16,14 +17,10 @@ pytestmark = [needs_ffmpeg, pytest.mark.skipif(not BINARY, reason="set PEPITE_DE
 @contextmanager
 def clipper(desk, tmp_path, *, video=True):
     desk.start()
-    display = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "1440x900x24", "-nolisten", "tcp"],
-                               stdout=subprocess.PIPE, text=True)
-    try:
-        number = display.stdout.readline().strip()
-        assert number.isdecimal()
+    with xvfb() as display:
         runtime = tmp_path / "runtime"
         runtime.mkdir(mode=0o700)
-        env = dict(desk.env(), DISPLAY=f":{number}", XDG_SESSION_TYPE="x11", XDG_RUNTIME_DIR=str(runtime),
+        env = dict(desk.env(), DISPLAY=display, XDG_SESSION_TYPE="x11", XDG_RUNTIME_DIR=str(runtime),
                    HOME=str(tmp_path), PULSE_SERVER="unix:/dev/null", ALSOFT_DRIVERS="null")
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
@@ -57,9 +54,6 @@ def clipper(desk, tmp_path, *, video=True):
         finally:
             app.terminate()
             app.wait(timeout=5)
-    finally:
-        display.terminate()
-        display.wait(timeout=5)
 
 
 def wait_for_frame(frame, previous=None):
