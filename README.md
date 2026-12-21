@@ -175,7 +175,14 @@ open `native/target/release/pepite-desktop` directly with the same `PEPITE_PORT`
 To keep the binary on your path, run `(cd native && cargo install --locked --path .)`
 and include Cargo's bin directory in `PATH`. **Alt+F10** still opens the web Clipper.
 
-Select a recording part. **Game timeline** shows the whole part, even when you zoom in on **Video**.
+Select a recording part. **Game timeline** starts with the whole part in view.
+Turn the wheel to zoom at the pointer. To keep a marker in place as you zoom,
+point at it first. **Zoom to playhead** shows up to a minute around playback.
+Drag the chart or its time labels to pan.
+You can also scroll sideways or hold **Shift** and turn the wheel.
+To return to playback at the same zoom, click **Center on playhead**.
+Click **Show all** to see the whole part again. The video ruler and your cut stay in place.
+
 Click a marker to watch the lead-in. Click elsewhere on the game timeline to seek.
 The shaded box shows which part of the recording the video ruler covers.
 For WoW, the green bars show damage dealt and healing. The pink bars show damage taken.

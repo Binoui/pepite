@@ -31,6 +31,7 @@ struct Clipper {
 enum Gesture {
     Edit(Drag),
     Pan { origin: View, down_x: Pixels },
+    Game { origin: View, down: Point<Pixels>, panning: bool },
 }
 
 enum Notice {
@@ -179,6 +180,12 @@ impl Clipper {
             overview: Default::default(),
             drag: None,
         };
+        cx.observe_window_activation(window, |app, window, _| {
+            if !window.is_window_active() {
+                app.drag = None;
+            }
+        })
+        .detach();
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             owner
@@ -264,7 +271,7 @@ impl Clipper {
                         match update {
                             Ok(frame) => {
                                 if !frame.paused
-                                    && app.drag.is_none()
+                                    && matches!(app.drag, None | Some(Gesture::Game { .. }))
                                     && review.frame.is_some()
                                     && (review.selected.is_none() || review.marks.cut().is_none())
                                     && review.zoom.is_some_and(|view| view.contains(review.position()))

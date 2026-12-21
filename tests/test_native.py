@@ -109,6 +109,40 @@ def test_game_overview_keeps_full_part_when_trimming(desk, media, tmp_path):
     assert 12 <= meta["end"] < 14
 
 
+def test_pan_from_a_game_marker_keeps_playback_and_moves_the_seek_target(desk, media, tmp_path):
+    use_media(media, desk.root)
+    CombatLog(desk.logs, T0 - 5).kill(T0 + 12, foe("Vexen")).taken(T0 + 8, 3200).write()
+    with clipper(desk, tmp_path) as (keys, _, mouse):
+        keys("Right", "Right")
+        mouse(800, 600, "click", "--repeat", "8", "4")
+        mouse(800, 573, "mousedown", "1")
+        mouse(380, 470, "mouseup", "1")
+        keys("i")
+        mouse(800, 600, "click", "1")
+        keys("o", "ctrl+Return")
+        wait_until(lambda: any(desk.inbox.glob("*.json")))
+    [sidecar] = desk.inbox.glob("*.json")
+    meta = json.loads(sidecar.read_text())
+    assert (meta["start"], meta["end"]) == pytest.approx((2, 14.5), abs=0.1)
+
+
+def test_zoom_keeps_a_marker_under_the_pointer_and_show_all_restores_the_scale(desk, media, tmp_path):
+    use_media(media, desk.root)
+    CombatLog(desk.logs, T0 - 5).kill(T0 + 18, foe("Vexen")).taken(T0 + 8, 3200).write()
+    with clipper(desk, tmp_path) as (keys, _, mouse):
+        mouse(1005, 573, "click", "--repeat", "8", "4")
+        mouse(1005, 573, "click", "1")
+        keys("space", "i")
+        mouse(481, 548, "click", "1")
+        mouse(1080, 600, "click", "1")
+        keys("o", "ctrl+Return")
+        wait_until(lambda: any(desk.inbox.glob("*.json")))
+    [sidecar] = desk.inbox.glob("*.json")
+    meta = json.loads(sidecar.read_text())
+    assert 12 <= meta["start"] < 14
+    assert meta["end"] == pytest.approx(20, abs=0.1)
+
+
 def test_browsing_moments_preserves_the_zoomed_cut(desk, media, tmp_path):
     use_media(media, desk.root)
     CombatLog(desk.logs, T0 - 5).taken(T0 + 6, 3200).kill(T0 + 20, foe("Vexen")).write()

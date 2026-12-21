@@ -90,13 +90,15 @@ impl Drag {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct View {
     pub start: f64,
     pub length: f64,
 }
 
 impl View {
+    pub const MIN_LENGTH: f64 = 5.;
+
     fn bounded(start: f64, length: f64, duration: f64) -> Self {
         let length = length.min(duration);
         Self { start: start.clamp(0., duration - length), length }
@@ -108,7 +110,7 @@ impl View {
 
     pub fn zoom_at(self, fraction: f64, factor: f64, duration: f64) -> Self {
         let fraction = fraction.clamp(0., 1.);
-        let length = (self.length * factor).max(5.).min(duration);
+        let length = (self.length * factor).max(Self::MIN_LENGTH).min(duration);
         Self::bounded(self.start + fraction * (self.length - length), length, duration)
     }
 
