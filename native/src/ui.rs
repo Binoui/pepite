@@ -1,7 +1,10 @@
 mod overview;
 pub(super) use overview::Overview;
 
-use crate::{Action, Clipper, Gesture, Mode, Notice, Review, cut::Drag};
+use crate::{
+    Action, Clipper, Gesture, Mode, Notice, Review,
+    cut::{Drag, View},
+};
 use gpui::{prelude::*, *};
 
 pub(super) const BG: u32 = 0x121316;
@@ -23,6 +26,29 @@ fn clock(t: f64) -> String {
 
 pub(super) fn precise(t: f64) -> String {
     format!("{}.{:01}", clock(t), (t * 10.) as u64 % 10)
+}
+
+fn scroll_view(
+    view: View,
+    duration: f64,
+    bounds: Bounds<Pixels>,
+    ev: &ScrollEvent,
+    marker: Option<f64>,
+) -> View {
+    let width = bounds.size.width;
+    let delta = ev.delta.pixel_delta(px(40.));
+    let horizontal = delta.x.abs() > delta.y.abs();
+    if horizontal || ev.modifiers.shift {
+        let distance = if horizontal { delta.x } else { delta.y };
+        view.pan((-distance / width) as f64, duration)
+    } else {
+        let fraction = match marker {
+            Some(time) => (time - view.start) / view.length,
+            None => f64::from((ev.position.x - bounds.left()) / width),
+        };
+        let factor = (-0.004 * f64::from(delta.y)).exp();
+        view.zoom_at(fraction, factor, duration)
+    }
 }
 
 fn color(kind: &str) -> u32 {
@@ -310,7 +336,7 @@ impl Clipper {
                 self.drag = Some(Gesture::Edit(drag));
             }
             let drag = match self.drag {
-                None => return,
+                None | Some(Gesture::Game { .. }) => return,
                 Some(Gesture::Edit(drag)) => drag,
                 Some(Gesture::Pan { origin, down_x }) => {
                     r.set_view(origin.pan(((down_x - x) / bounds.size.width) as f64, r.recording.duration));
@@ -382,22 +408,11 @@ impl Clipper {
             .px_1()
             .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
                 let bounds = app.track.get();
-                let width = bounds.size.width;
                 let Some(r) = &mut app.current else { return };
-                if app.drag.is_some() || width <= px(0.) {
+                if app.drag.is_some() || bounds.size.width <= px(0.) {
                     return;
                 }
-                let delta = ev.delta.pixel_delta(px(40.));
-                let duration = r.recording.duration;
-                let horizontal = delta.x.abs() > delta.y.abs();
-                let view = if horizontal || ev.modifiers.shift {
-                    let distance = if horizontal { delta.x } else { delta.y };
-                    r.view().pan((-distance / width) as f64, duration)
-                } else {
-                    let fraction = (ev.position.x - bounds.left()) / width;
-                    let factor = (-0.004 * f64::from(delta.y)).exp();
-                    r.view().zoom_at(fraction as f64, factor, duration)
-                };
+                let view = scroll_view(r.view(), r.recording.duration, bounds, ev, None);
                 r.set_view(view);
                 cx.notify();
             }))
@@ -664,14 +679,22 @@ impl Render for Clipper {
             .text_size(px(14.))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
                 if !ev.dragging() {
                     app.drag = None;
+                } else if matches!(app.drag, Some(Gesture::Game { .. })) {
+                    app.drag_game(ev.position, false, window, cx);
                 } else if app.drag.is_some() {
                     app.scrub(ev.position.x, false, cx);
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, _| app.drag = None))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|app, ev: &MouseUpEvent, window, cx| {
+                    app.drag_game(ev.position, true, window, cx);
+                    app.drag = None;
+                }),
+            )
             .on_mouse_up_out(MouseButton::Left, cx.listener(|app, _, _, _| app.drag = None))
             .child(header)
             .child(row().flex_1().min_h_0().items_stretch().child(self.sidebar(cx)).child(body))
