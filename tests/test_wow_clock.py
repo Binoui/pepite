@@ -1,5 +1,3 @@
-"""One recording clock for the Clipper, combat evidence, and addon saves."""
-
 import os
 
 import pytest

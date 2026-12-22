@@ -7,8 +7,9 @@ game environment defaults.
 
 A game supplies a builder from Config or an EventTimeline whose build function receives the session's
 events. A game whose events come from outside the recording may also supply a collector factory that the
-recorder starts after Store.begin and closes before Store.end. Both builders return times in seconds from
-the start of the requested video range. WoW uses the recording clock to account for PC clock changes.
+recorder starts after Store.begin and closes before Store.end. Builders receive a wall-clock start and
+a duration. CombatLogs can also take a recording clock as its start. All builders return seconds from
+the start of the requested video range.
 
     {"lanes": {lane id: data, ...}, "moments": [moment, ...]}
 

@@ -55,8 +55,8 @@ def _decode(line: str, clock: Clock) -> _Record | None:
         zone = ""
     anchor, elapsed = _number(server), _number(ms)
     uid = f"addon-{anchor}-{_number(run)}-{_number(seq)}"
-    # Only the login timestamp follows the PC clock. Elapsed time keeps running across clock changes.
-    at = round(clock.of_wall(anchor) + elapsed / 1000, 6)
+    login_t = clock.of_wall(anchor)
+    at = round(login_t + elapsed / 1000, 6)
     fact = {"source": "addon"}
     duration = 0
     match kind, fields:
@@ -105,7 +105,7 @@ def _records(path: Path, clock: Clock) -> Iterator[_Record]:
 
 
 def enrich(folder: Path, t0: float | Clock, dur: float, data: dict | None) -> dict | None:
-    """Add observations for one player in the clip. Match totals apply only during the game."""
+    """Add observations for one player in the video range. Match totals apply only during the game."""
     if dur <= 0:
         return data
     clock = t0 if isinstance(t0, Clock) else Clock(t0)

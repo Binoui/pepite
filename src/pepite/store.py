@@ -39,6 +39,8 @@ from .clock import Clock, Step
 NAME = r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d"
 SESSION = re.compile(rf"^{NAME}(\.mp4)?$")
 PIECE = re.compile(r"^(init\.mp4|seg\d+\.m4s)$")
+STEP_SIDE = 3
+STEP_WINDOW = 2 * STEP_SIDE
 FILE_STEP = 6.0  # thumbnail spacing for single-file sessions, which have no pieces
 
 
@@ -227,8 +229,7 @@ class HlsSession(Session):
     def start(self) -> float:
         return self.clock().start
 
-    def _origin(self, piece: Piece, named: float) -> float | None:
-        """A finished piece's write time minus its playlist end estimates the session origin."""
+    def _origin_from_mtime(self, piece: Piece, named: float) -> float | None:
         if not PIECE.fullmatch(piece.file) or piece.file == "init.mp4":
             return None
         try:
@@ -247,7 +248,7 @@ class HlsSession(Session):
             pieces, _ = self.pieces()
         except OSError:
             return Clock(named, offset)
-        start = self._origin(pieces[0], named) if pieces else None
+        start = self._origin_from_mtime(pieces[0], named) if pieces else None
         if start is None:
             return Clock(named, offset)
         if self.game != "wow":
@@ -261,8 +262,7 @@ class HlsSession(Session):
             if previous is pieces:
                 return Clock(start, offset, clock.steps)
             if len(previous) < len(pieces) and pieces[:len(previous)] == previous:
-                # Only windows ending in a new piece can confirm another step.
-                first = max(0, len(previous) - 5)
+                first = max(0, len(previous) + 1 - STEP_WINDOW)
                 steps = clock.steps
 
         steps += tuple(self._detect_steps(pieces, first, named))
@@ -270,21 +270,21 @@ class HlsSession(Session):
         return Clock(start, offset, steps)
 
     def _detect_steps(self, pieces: list[Piece], first: int, named: float) -> Iterator[Step]:
-        """Require three stable origins on each side to rule out isolated write delays."""
+        """Require stable origins on both sides to rule out isolated write delays."""
         samples = []
         for i in range(first, len(pieces)):
-            origin = self._origin(pieces[i], named)
+            origin = self._origin_from_mtime(pieces[i], named)
             if origin is None:
                 samples.clear()
                 continue
-            samples = samples[-5:] + [origin]
-            if len(samples) < 6:
+            samples = samples[1 - STEP_WINDOW:] + [origin]
+            if len(samples) < STEP_WINDOW:
                 continue
-            before, after = samples[:3], samples[3:]
+            before, after = samples[:STEP_SIDE], samples[STEP_SIDE:]
             if max(before) - min(before) > 0.1 or max(after) - min(after) > 0.1:
                 continue
             delta = median(after) - median(before)
-            piece = pieces[i - 2]
+            piece = pieces[i + 1 - STEP_SIDE]
             if 0.25 <= abs(delta) < piece.length / 2:
                 yield Step(piece.start, piece.start + piece.length, delta)
 

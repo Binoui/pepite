@@ -33,8 +33,6 @@ PULL = {True: "killed", False: "wipe", None: "pulled"}
 
 
 class Window:
-    """The wall bounds of a video range and the clock for positions inside it."""
-
     def __init__(self, origin: float | Clock, dur: float):
         self.clock = origin if isinstance(origin, Clock) else Clock(origin)
         self.dur = dur
