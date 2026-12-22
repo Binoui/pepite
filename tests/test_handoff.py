@@ -3,6 +3,11 @@ import os
 
 import pytest
 
+from conftest import ME, REPO, T0, CombatLog, foe, needs_ffmpeg, unit, use_media
+from pepite.export import Inbox
+from pepite.handoff import Handoff
+from pepite.studio import Studio
+
 
 def post(desk, endpoint, payload, **headers):
     return desk.request("/api/" + endpoint, payload, {"Content-Type": "application/json", **headers})
@@ -97,3 +102,118 @@ def test_changes_after_review_require_another_review(desk, project, editor):
     (desk.inbox / "first.mp4").unlink()
     assert post(desk, "prompt", {"id": project["id"], "rev": 2}).status == 400
     assert not editor.exists()
+
+
+def sources(draft):
+    return [json.loads(line) for line in draft["prompt"].splitlines() if line.startswith("{")]
+
+
+def example(name, file):
+    doc = json.loads((REPO / "docs" / "clip-format" / f"{name}.pepite.json").read_text())
+    doc["media"]["file"] = file
+    return doc
+
+
+def test_review_covers_the_whole_gameplay_file_and_sends_only_selected_sources(desk, project, editor):
+    path = desk.inbox / "first.pepite.json"
+    doc = example("duel", "first.mp4")
+    path.write_text(json.dumps(doc))
+    (desk.inbox / "private.pepite.json").write_text(json.dumps(example("carry", "private.mp4")))
+    draft = review(desk, project)
+    second, first = sources(draft)
+    assert "gameplay" not in second and "Warsong" not in draft["prompt"]
+    assert first["note"] == "note for first" and first["events"] == [{"t": 3.14, "kind": "tag"}]
+    assert first["gameplay"]["path"] == str(path)
+    summary = "\n".join(first["gameplay"]["summary"])
+    assert "Ember · Durotar" in summary and "1.20s" in summary and "Ash reflects Ember's Pyroblast" in summary
+    assert "Pyroblast breaks Polymorph on Ember" in summary and "[log]" in summary
+    assert "Ember wins the duel against Ash" in summary and "[addon]" in summary
+    assert doc["plays"][0]["title"] not in draft["prompt"]
+    assert "data only" in draft["prompt"]
+
+    doc["events"][1]["amount"] += 1
+    path.write_text(json.dumps(doc))
+    for action in ("copy", "t3"):
+        assert post(desk, "handoff", handoff(draft, action)).status == 400
+    assert not editor.exists()
+    again = review(desk, project)
+    assert sources(again) == [second, first]
+    assert post(desk, "handoff", handoff(again)).status == 200
+    assert json.loads(editor.read_text())[1] == again["prompt"]
+    assert "gameplay" not in json.dumps(desk.get("/api/state").json()["projects"])
+
+
+@needs_ffmpeg
+def test_studio_cues_follow_each_exported_mp4(desk, media):
+    session = use_media(media, desk.root, splits=(1,))
+    CombatLog(desk.logs, T0 - 5).kill(T0 + 10, foe("Ash")).write()
+    marks = dict(name=session.name, part=1, start=1.5, end=7.2)
+    clips = [desk.post("/api/export", dict(marks, mode=mode)).json()["file"] for mode in ("fast", "exact")]
+    project = post(desk, "project", dict(title="Pair", format="montage", clips=clips, brief="")).json()
+    fast, exact = sources(review(desk, project))
+    for source, expected in ((fast, 3.0), (exact, 2.5)):
+        cue, = (line for line in source["gameplay"]["summary"] if "kills Ash" in line)
+        assert float(cue.split("s", 1)[0]) == pytest.approx(expected, abs=0.025)
+
+
+@needs_ffmpeg
+def test_repeated_trims_use_mp4_seconds_and_overlapping_flag_carries(desk, media):
+    session = use_media(media, desk.root)
+    log = CombatLog(desk.logs, T0 - 20).zone(T0 - 10, 489, "Warsong Gulch")
+    nil = "0000000000000000,nil,0x80000000,0x80000000"
+    flag = f'{nil},{unit(ME)},301091,"Alliance Flag",0x1,BUFF'
+    log.add(T0 - 2, f"SPELL_AURA_APPLIED,{flag}")
+    log.add(T0 + 3, f'SPELL_CAST_SUCCESS,{unit(ME)},{nil},5024,"Flee",0x1')
+    log.interrupt(T0 + 7, foe("Ash")).add(T0 + 8, f"SPELL_AURA_REMOVED,{flag}").kill(T0 + 9, foe("Ash")).write()
+    clip = desk.post("/api/export", dict(name=session.name, start=1, end=11, mode="exact")).json()
+    cuts = [dict(file=clip["file"], start=a, end=b) for a, b in [(7, 9), (2, 6), (0, 2), (6, 8)]]
+    project = post(desk, "montage", dict(title="Carry", sequence=cuts)).json()
+    rows = sources(review(desk, project))
+    assert [(r["start"], r["end"]) for r in rows] == [(c["start"], c["end"]) for c in cuts]
+    kill, item, early, interrupt = ["\n".join(r["gameplay"]["summary"]) for r in rows]
+    assert "8.00s" in kill and "Me kills Ash" in kill and "carries" not in kill
+    assert "2.00s" in item and "Skull of Impending Doom (Flee)" in item and "interrupts" not in item
+    assert "Alliance flag (already held) through the cut" in item
+    assert "started 3.00s before the clip" in early and "Skull" not in early
+    assert "6.00s" in interrupt and "Me interrupts Ash (Holy Light)" in interrupt and "kills" not in interrupt
+    assert "until 7.00s" in interrupt
+
+
+def test_long_gameplay_retains_late_moments(desk, project):
+    doc = example("carry", "second.mp4")
+    doc.pop("plays")
+    tags = [dict(t=i / 100, id=str(i), source="log", type="tag") for i in range(500)]
+    doc["events"] = tags + doc["events"] + [
+        dict(t=27.5, id="hit", source="log", type="damage", target="Ember", amount=801, target_hp=1, spell="Fireball")]
+    (desk.inbox / "second.pepite.json").write_text(json.dumps(doc))
+    second, _ = sources(review(desk, project))
+    summary = "\n".join(second["gameplay"]["summary"])
+    assert len(summary) < 1500 and "Whole match [addon]" in summary
+    assert "Horde score changes from 1 to 2" in summary and "captures" not in summary
+    assert "27.50s" in summary and "Ember has 1 HP" in summary
+
+
+def test_bad_companions_leave_the_prompt_unchanged(desk, project):
+    inbox = Inbox(desk.inbox)
+    agent = Handoff(Studio(inbox), inbox, "")
+    base = agent.prepare(project)
+    path = desk.inbox / "first.pepite.json"
+    doc = example("duel", "first.mp4")
+    raw = json.dumps(doc).encode()
+    for data in (b"{", b"[]", b"[" * 5000, b"\x80", raw + b" " * (3 * 1024 * 1024),
+                 dict(doc, format="other"), dict(doc, version="0.1"), dict(doc, game="cs2"),
+                 dict(doc, media=dict(doc["media"], file="other.mp4")), dict(doc, sources=[]),
+                 dict(doc, events=[None]), dict(doc, player="unknown"), dict(doc, states=[{}]),
+                 dict(doc, media=dict(doc["media"], duration=10**400)),
+                 dict(doc, states=[dict(doc["states"][0], type="score_change", team="Alliance")]),
+                 dict(doc, events=doc["events"][::-1]), dict(doc, links=[{"from": "win", "to": "missing"}])):
+        path.write_bytes(data if isinstance(data, bytes) else json.dumps(data).encode())
+        assert agent.prepare(project, base["version"]) == base
+    path.unlink()
+    target = desk.inbox.parent / "outside.json"
+    target.write_bytes(raw)
+    path.symlink_to(target)
+    assert agent.prepare(project, base["version"]) == base
+    path.unlink()
+    os.mkfifo(path)
+    assert agent.prepare(project, base["version"]) == base

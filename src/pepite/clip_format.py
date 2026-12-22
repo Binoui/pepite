@@ -1,10 +1,19 @@
-"""Validate references and describe the observations in a Pépite clip."""
-
+from collections import deque
+from collections.abc import Iterator
 from operator import itemgetter
+from sys import float_info
+
+
+def _time(value: float) -> float:
+    if type(value) not in (int, float) or not 0 <= value <= float_info.max:
+        raise ValueError("Invalid time")
+    return value
 
 
 def index(clip: dict) -> dict[str, tuple[float, dict]]:
-    duration = clip["media"]["duration"]
+    duration = _time(clip["media"]["duration"])
+    if duration == 0:
+        raise ValueError("Empty clip")
     context = clip["context"]
     players = context["players"]
     sources = clip["sources"]
@@ -18,7 +27,7 @@ def index(clip: dict) -> dict[str, tuple[float, dict]]:
     anchors = {}
     previous = 0
     for event in clip["events"]:
-        if not previous <= event["t"] < duration:
+        if not previous <= _time(event["t"]) < duration:
             raise ValueError(f"{event['id']}: event out of order or outside clip")
         previous = event["t"]
         if event["type"] in ("duel_win", "killing_blow") and event["actor"] == event["target"]:
@@ -27,14 +36,16 @@ def index(clip: dict) -> dict[str, tuple[float, dict]]:
             raise ValueError(f"{event['id']}: score did not change")
 
     for state in clip["states"]:
-        start, end = state["start"], state["end"]
+        start, end = _time(state["start"]), _time(state["end"])
         if not start < end <= duration:
             raise ValueError(f"{state['id']}: invalid state interval")
         if (state.get("active_before_clip") and start != 0) or (state.get("open_at_end") and end != duration):
             raise ValueError(f"{state['id']}: state does not touch the marked clip boundary")
+        if "prior_seconds" in state and (not state.get("active_before_clip") or not _time(state["prior_seconds"])):
+            raise ValueError(f"{state['id']}: invalid prior time")
         previous = start
         for change in state.get("changes", []):
-            if not previous <= change["t"] < end:
+            if not previous <= _time(change["t"]) < end:
                 raise ValueError(f"{state['id']}: change out of order or outside state")
             previous = change["t"]
 
@@ -53,7 +64,7 @@ def index(clip: dict) -> dict[str, tuple[float, dict]]:
             raise ValueError(f"Invalid link from {link['from']} to {link['to']}")
 
     for play in clip.get("plays", []):
-        start, end = play["start"], play["end"]
+        start, end = _time(play["start"]), _time(play["end"])
         if not start < end <= duration:
             raise ValueError("Invalid play interval")
         previous = start
@@ -124,6 +135,40 @@ def describe(row: dict, items: dict[int, str]) -> str | None:
     return text
 
 
+def facts(clip: dict, anchors: dict, start: float, end: float) -> Iterator[str]:
+    items = {item["spell_id"]: item["name"] for item in clip["context"].get("items", [])}
+    for t, row in sorted(anchors.values(), key=itemgetter(0)):
+        if t >= end:
+            break
+        if row["type"] == "flag_carry":
+            if row["end"] <= start:
+                continue
+            if t < start:
+                row = dict(row, active_before_clip=True, prior_seconds=None)
+                t = start
+            if row["end"] > end:
+                row = dict(row, open_at_end=True)
+        if t >= start and (text := describe(row, items)):
+            yield f"  {t:6.2f}s  {text}  [{row['source']}]"
+
+
+def summary(clip: dict, anchors: dict, start: float, end: float) -> list[str]:
+    lines = heading(clip)
+    tail = deque(maxlen=8)
+    omitted = 0
+    for i, line in enumerate(facts(clip, anchors, start, end)):
+        if i < 4:
+            lines.append(line.lstrip())
+        else:
+            if len(tail) == tail.maxlen:
+                omitted += 1
+            tail.append(line.lstrip())
+    if omitted:
+        lines.append(f"{omitted} more moments in the gameplay file")
+    lines.extend(tail)
+    return [line if len(line) <= 160 else line[:159] + "…" for line in lines]
+
+
 def read(clip: dict) -> list[str]:
     anchors = index(clip)
     lines = heading(clip)
@@ -137,8 +182,5 @@ def read(clip: dict) -> list[str]:
             lines.append(f"  {t:6.2f}s  {beat['text']}{prior}  [{row['source']}]")
     if not clip.get("plays"):
         lines.append(f"{len(clip['events'])} events · {len(clip['states'])} states")
-        items = {item["spell_id"]: item["name"] for item in clip["context"].get("items", [])}
-        for t, row in sorted(anchors.values(), key=itemgetter(0)):
-            if text := describe(row, items):
-                lines.append(f"  {t:6.2f}s  {text}  [{row['source']}]")
+        lines.extend(facts(clip, anchors, 0, clip["media"]["duration"]))
     return lines
