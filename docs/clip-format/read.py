@@ -114,6 +114,8 @@ if not clip.get("plays"):
                 text = "Player tag"
             case "killing_blow":
                 text = f"{actor} kills {target}"
+            case "death":
+                text = f"{target} dies"
             case "interrupt":
                 text = f"{actor} interrupts {target} ({row.get('interrupted', spell)})"
             case "missed" if row.get("reason") == "REFLECT":

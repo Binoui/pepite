@@ -211,7 +211,9 @@ def records(evidence: Evidence, prefix: str, t0: float, dur: float) -> Iterator[
     lo = bisect_left(evidence.events, (t0,))
     hi = bisect_left(evidence.events, (t1,), lo)
     last_tick = (ceil(dur * 10000) - 1) / 10000
+    participants = set()
     for fact in evidence.events[lo:hi]:
+        participants.update((fact.actor, fact.target))
         t = min(round(fact.at - t0, 4), last_tick)
         yield fact, {**base(fact), "t": t, **fact.fields}
     for fact in evidence.auras:
@@ -236,4 +238,10 @@ def records(evidence: Evidence, prefix: str, t0: float, dur: float) -> Iterator[
             if t0 <= at and start <= t < end:
                 change = {"t": t, "refresh": True} if stacks is None else {"t": t, "stacks": stacks}
                 state.setdefault("changes", []).append(change)
+        if (fact.kind == "buff" and state.get("active_before_clip") and state.get("open_at_end")
+                and "changes" not in state):
+            if fact.target != fact.player and fact.target not in participants:
+                continue
+            if fact.actor != fact.player and fact.actor not in participants:
+                state.pop("actor", None)
         yield fact, state

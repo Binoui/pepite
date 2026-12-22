@@ -62,6 +62,9 @@ Give each event and state a unique ID within the clip. Keep IDs stable when
 adding evidence. A beat uses the event time or the state start. Each `actor`
 and `target` names a key in `context.players`. Omit unknowns. Keep chat, account
 IDs, full rosters and local paths out of the file.
+An unchanged buff that spans the whole clip can come from an earlier group.
+Pépite keeps the effect on you and omits the caster if they appear in no
+event. It leaves out buffs on absent players.
 
 ## What search can claim
 

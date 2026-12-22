@@ -52,6 +52,20 @@ def test_spell_evidence_keeps_source_order_and_the_subject_of_hp(desk):
     assert len({r["id"] for r in events + [sheep]}) == len(events) + 1
 
 
+def test_unchanged_buffs_do_not_bring_bystanders_into_a_later_duel(desk):
+    log = CombatLog(desk.logs, T0 - 3000)
+    me, friend_unit, ash = unit(ME), unit(friend("Other")), unit(ASH)
+    log.add(T0 - 2600, f'SPELL_AURA_APPLIED,{me},{friend_unit},10157,"Arcane Intellect",0x40,BUFF')
+    log.add(T0 - 300, f'SPELL_AURA_APPLIED,{friend_unit},{me},1243,"Fortitude",0x2,BUFF')
+    log.add(T0 - 1, f'SPELL_AURA_APPLIED,{ash},{me},12826,"Polymorph",0x40,DEBUFF')
+    log.interrupt(T0 + 1, ASH).write()
+    data = CombatLogs(desk.wow).gameplay(T0, 3)
+    assert set(data["context"]["players"]) == {"Me", "Ash"}
+    fortitude, sheep = data["states"]
+    assert fortitude["spell"] == "Fortitude" and "actor" not in fortitude
+    assert sheep["actor"] == "Ash"
+
+
 @pytest.mark.parametrize("spell,flag", [(301091, "Alliance"), (301089, "Horde")])
 def test_flag_carry_spans_the_cut_and_changes_are_clipped(desk, spell, flag):
     logs = CombatLogs(desk.wow)
