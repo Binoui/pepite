@@ -1,0 +1,38 @@
+{
+  "format": "pepite", "version": "0.2", "game": "wow",
+  "media": {"file": "duel.mp4", "duration": 12},
+  "player": "Ember",
+  "context": {
+    "activity": "duel", "zone": "Durotar",
+    "players": {"Ember": {"class": "Mage"}, "Ash": {"class": "Mage"}}
+  },
+  "sources": {
+    "log": {"kind": "combat_log", "scope": "Selected spells involving the two mages."},
+    "addon": {"kind": "addon", "scope": "Simulated duel announcement naming both players."},
+    "screen": {"kind": "video", "scope": "One frame checked near the finish."}
+  },
+  "plays": [{
+    "title": "The reflected Pyroblast that saved me", "by": "editor",
+    "start": 0.5, "end": 11.5,
+    "beats": [
+      {"anchor": "reflect", "text": "Ash reflects your Pyroblast."},
+      {"anchor": "break", "text": "Your Pyroblast burn breaks Ash’s Polymorph."},
+      {"anchor": "win", "text": "You win the duel."},
+      {"anchor": "number", "text": "The big crit appears after the win."}
+    ]
+  }],
+  "events": [
+    {"id": "reflect", "t": 1.2, "source": "log", "type": "missed", "reason": "REFLECT", "actor": "Ember", "target": "Ash", "spell": "Pyroblast"},
+    {"id": "tick", "t": 6, "source": "log", "type": "periodic_damage", "actor": "Ember", "target": "Ember", "spell": "Pyroblast", "amount": 90},
+    {"id": "break", "t": 6, "source": "log", "type": "aura_broken_spell", "target": "Ember", "spell": "Polymorph", "broken_by": "Pyroblast"},
+    {"id": "win", "t": 10, "source": "addon", "type": "duel_win", "actor": "Ember", "target": "Ash"},
+    {"id": "number", "t": 10.6, "source": "screen", "type": "damage_visible", "amount": 1200, "region": "center"}
+  ],
+  "states": [
+    {"id": "sheep", "start": 4.2, "end": 6, "source": "log", "type": "debuff", "actor": "Ash", "target": "Ember", "spell": "Polymorph"}
+  ],
+  "links": [
+    {"from": "reflect", "relation": "led_to", "to": "tick", "basis": "inferred"},
+    {"from": "tick", "relation": "broke", "to": "sheep", "basis": "inferred", "via": "break"}
+  ]
+}

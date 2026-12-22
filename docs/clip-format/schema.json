@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pépite clip 0.2 (draft)",
+  "type": "object",
+  "required": ["format", "version", "game", "media", "player", "context", "sources", "events", "states"],
+  "properties": {
+    "format": {"const": "pepite"},
+    "version": {"const": "0.2"},
+    "game": {"$ref": "#/$defs/name"},
+    "origin": {
+      "type": "object",
+      "required": ["session", "start"],
+      "properties": {
+        "session": {"$ref": "#/$defs/name"},
+        "start": {"type": "number", "description": "Session second at MP4 time zero. Muxer padding can put it before session zero."}
+      }
+    },
+    "media": {
+      "type": "object",
+      "required": ["file", "duration"],
+      "properties": {
+        "file": {"type": "string", "pattern": "^[^/\\\\]+[.]mp4$"},
+        "duration": {"type": "number", "exclusiveMinimum": 0},
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1},
+        "fps": {"type": "string", "pattern": "^[1-9][0-9]*/[1-9][0-9]*$"},
+        "frames": {"type": "integer", "minimum": 1}
+      }
+    },
+    "player": {"$ref": "#/$defs/name"},
+    "context": {
+      "type": "object",
+      "required": ["players"],
+      "properties": {
+        "zone": {"$ref": "#/$defs/name"},
+        "activity": {"$ref": "#/$defs/name"},
+        "opponent": {"$ref": "#/$defs/name"},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "item_id", "name", "spell_id"],
+            "properties": {
+              "source": {"$ref": "#/$defs/name"},
+              "item_id": {"type": "integer", "minimum": 1},
+              "name": {"$ref": "#/$defs/name"},
+              "spell_id": {"type": "integer", "minimum": 1}
+            }
+          }
+        },
+        "players": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/name"},
+          "additionalProperties": {"type": "object"}
+        },
+        "match": {
+          "type": "object",
+          "required": ["source"],
+          "properties": {
+            "source": {"$ref": "#/$defs/name"},
+            "result": {"enum": ["win", "loss", "draw"]},
+            "killing_blows": {"$ref": "#/$defs/count"},
+            "deaths": {"$ref": "#/$defs/count"}
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/name"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["kind", "scope"],
+        "properties": {
+          "kind": {"enum": ["combat_log", "addon", "video", "player"]},
+          "scope": {"$ref": "#/$defs/name"},
+          "clock": {"$ref": "#/$defs/name"}
+        }
+      }
+    },
+    "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+    "states": {"type": "array", "items": {"$ref": "#/$defs/state"}},
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "relation", "to", "basis"],
+        "properties": {
+          "from": {"$ref": "#/$defs/name"},
+          "relation": {"$ref": "#/$defs/name"},
+          "to": {"$ref": "#/$defs/name"},
+          "basis": {"enum": ["inferred", "recorded"]},
+          "via": {"$ref": "#/$defs/name"}
+        },
+        "if": {"properties": {"basis": {"const": "recorded"}}},
+        "then": {"required": ["via"]}
+      }
+    },
+    "plays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "by", "start", "end", "beats"],
+        "properties": {
+          "title": {"$ref": "#/$defs/name"},
+          "by": {"enum": ["player", "editor", "agent", "rule"]},
+          "start": {"$ref": "#/$defs/time"},
+          "end": {"$ref": "#/$defs/time"},
+          "beats": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["anchor", "text"],
+              "properties": {
+                "anchor": {"$ref": "#/$defs/name"},
+                "text": {"$ref": "#/$defs/name"}
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "\\S"},
+    "time": {"type": "number", "minimum": 0},
+    "count": {"type": "integer", "minimum": 0},
+    "record": {
+      "type": "object",
+      "required": ["id", "source", "type"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "source": {"$ref": "#/$defs/name"},
+        "type": {"$ref": "#/$defs/name"},
+        "actor": {"$ref": "#/$defs/name"},
+        "target": {"$ref": "#/$defs/name"},
+        "spell": {"$ref": "#/$defs/name"},
+        "spell_id": {"type": "integer", "minimum": 1}
+      }
+    },
+    "event": {
+      "$ref": "#/$defs/record",
+      "required": ["t"],
+      "properties": {
+        "t": {"$ref": "#/$defs/time"},
+        "team": {"$ref": "#/$defs/name"},
+        "before": {"$ref": "#/$defs/count"},
+        "after": {"$ref": "#/$defs/count"},
+        "flag": {"$ref": "#/$defs/name"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"enum": ["duel_win", "killing_blow"]}}},
+          "then": {"required": ["actor", "target"]}
+        },
+        {
+          "if": {"properties": {"type": {"const": "score_change"}}},
+          "then": {"required": ["team", "before", "after"], "properties": {"actor": false}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "flag_capture"}}},
+          "then": {"required": ["actor", "flag"]}
+        }
+      ]
+    },
+    "state": {
+      "$ref": "#/$defs/record",
+      "required": ["start", "end"],
+      "properties": {
+        "start": {"$ref": "#/$defs/time"},
+        "end": {"$ref": "#/$defs/time"},
+        "active_before_clip": {"const": true},
+        "prior_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "open_at_end": {"const": true},
+        "changes": {
+          "type": "array",
+          "items": {"type": "object", "required": ["t"], "properties": {"t": {"$ref": "#/$defs/time"}}}
+        }
+      },
+      "dependentRequired": {"prior_seconds": ["active_before_clip"]},
+      "if": {"properties": {"type": {"const": "flag_carry"}}},
+      "then": {"required": ["actor", "flag"], "properties": {"flag": {"$ref": "#/$defs/name"}}}
+    }
+  }
+}

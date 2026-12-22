@@ -76,6 +76,36 @@ the file. The addon could offer automatic combat logging and report its status.
 shows which objectives other addons can track. Pépite still needs its own
 in-game checks.
 
+## What the addon could save
+
+The [clip format draft](clip-format/README.md) needs just a few facts from the
+addon. In a local duel the video showed the winner before the last Pyroblast
+landed. In Warsong Gulch the log showed a flag carry and the video showed a
+score change. Nova supplied the match result, but never named the scorer.
+
+Here is a proposed save for a fictional duel. The desktop app would turn the
+second record into a `duel_win` event after matching the clock to the recording.
+
+```lua
+{ id = "run7", server_s = 1797800000, player = "Ember", zone = "Durotar",
+  events = {
+    { id = 1, elapsed_ms = 9000, type = "tag", label = "reflect" },
+    { id = 2, elapsed_ms = 18000, type = "duel_win", actor = "Ember", target = "Ash" }
+  }
+}
+```
+
+Start a new run at each clock anchor. Keep the run ID unique across reloads
+and deduplicate by run and event ID. A whole-second server clock limits
+precision even with millisecond offsets. Check alignment against the footage.
+Leave uncertain matches unplaced.
+
+Try a duel announcement and a flag capture first. Extract named participants
+from the game announcement and discard the message. If only the team score
+is available, save `score_change`. Keep match results and personal totals
+separate from timed events. Test what Forever actually exposes before making
+any of these fields mandatory.
+
 ## Evidence from Forever 1.60.1
 
 These observations come from one local installation. They establish what was
