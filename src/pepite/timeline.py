@@ -1,9 +1,11 @@
 """The game's timeline lined up with a recording, in the lanes, words and order its tables give."""
 
 import time
+from collections.abc import Iterator
 
 from .config import Config
 from .games import TAG, EventTimeline, Game, Heat, Kind, Spans
+from .games.wow.finder import Query
 from .games.wow.timeline import CombatLogs
 from .imports import ImportedRecording
 from .store import Part, Session
@@ -30,6 +32,13 @@ class Timelines:
         if isinstance(self.builder, EventTimeline):
             return self.builder.build(session.events(), t0, dur)
         return self.builder.build(t0, dur) if self.builder else {"lanes": {}, "moments": []}
+
+    def find(self, session: Session, part: Part, query: Query) -> Iterator[dict]:
+        if isinstance(session, ImportedRecording):
+            if session.pair:
+                yield from session.pair.find(part.offset, part.duration, query)
+        elif isinstance(self.builder, CombatLogs):
+            yield from self.builder.find(session.clock(part).wall(0), part.duration, query)
 
     def gameplay(self, session: Session, start: float, duration: float) -> dict | None:
         """Return player evidence in seconds from the start of this recording window."""

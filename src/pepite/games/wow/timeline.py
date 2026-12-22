@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import blake2s
@@ -21,6 +22,7 @@ from .gameplay import ITEMS, records, valid_label
 from .parse import Log, kind_of
 
 if TYPE_CHECKING:
+    from .finder import Query
     from .sync import Snapshot
 
 LOGFILE = re.compile(r"^WoWCombatLog-(\d{6}_\d{6})\.txt$")
@@ -50,7 +52,7 @@ class Window:
         return (self.rel(max(a, self.t0)), self.rel(min(b, self.t1))) if b > self.t0 and a < self.t1 else None
 
 
-def _location(logs: list[Log] | list[Snapshot], w: Window) -> list[dict]:
+def visits(logs: list[Log] | list[Snapshot]) -> list[tuple[float, float, str, str]]:
     """Zone spans, cut at logouts and at the end of each log."""
     marks = sorted([(at, 0, inst, name) for lg in logs for at, inst, name in lg.zones] +
                    [(a, 1, "", "") for lg in logs for a, _ in lg.breaks] +
@@ -62,8 +64,12 @@ def _location(logs: list[Log] | list[Snapshot], w: Window) -> list[dict]:
             cur = None
         if not is_break and cur is None:
             cur = (at, inst, name)
+    return spans
+
+
+def _location(logs: list[Log] | list[Snapshot], w: Window) -> list[dict]:
     out = []
-    for a, b, name, inst in spans:
+    for a, b, name, inst in visits(logs):
         if (c := w.clip(a, b)) and c[1] - c[0] >= 3:  # shorter ones are hops through a loading screen
             out.append({"a": c[0], "b": c[1], "kind": kind_of(inst, name), "label": name})
     return out
@@ -216,6 +222,13 @@ class CombatLogs:
             log.update()
             out.append(log)
         return out
+
+    def find(self, t0: float, dur: float, query: Query) -> Iterator[dict]:
+        w = Window(t0, dur)
+        folder = self.folder()
+        with self._lock:
+            logs = sorted(self._covering(folder, w), key=lambda log: str(log.path))
+            yield from query.find(logs, w)
 
     def gameplay(self, t0: float, dur: float) -> dict | None:
         w = Window(t0, dur)

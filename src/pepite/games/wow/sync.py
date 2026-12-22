@@ -1,12 +1,13 @@
 """One chosen combat log, aligned to an imported video's elapsed clock."""
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from math import isfinite
 
 from . import GAME
+from .finder import Query
 from .gameplay import FLAGS, Evidence, Fact, valid_label
 from .parse import Log
 from .timeline import Window, _fights, _gameplay, _heat, _location, _moments
@@ -201,6 +202,9 @@ class Pair:
     def _window(self, elapsed: float, duration: float) -> Window:
         origin = self.snapshot.moments[self.index]["at"] - self.video_t
         return Window(origin + elapsed, duration)
+
+    def find(self, elapsed: float, duration: float, query: Query) -> Iterator[dict]:
+        return query.find([self.snapshot], self._window(elapsed, duration))
 
     def gameplay(self, elapsed: float, duration: float) -> dict | None:
         return _gameplay([self.snapshot], self._window(elapsed, duration))

@@ -80,6 +80,11 @@ def timeline(h, q):
     h.send_json(h.desk.timeline(q.get("name", ""), int(q.get("part", 0))))
 
 
+@local_json
+def find(h, req):
+    h.send_json(h.desk.find(req))
+
+
 def session_file(h, q, name):
     h.send_file(h.desk.session(name).path)
 
@@ -293,6 +298,7 @@ ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, han
     ("GET", r"/render/([0-9a-f]{32})/([\w.-]+\.mp4)", render),
     ("POST", r"/api/split", split),
     ("POST", r"/api/tag", tag),
+    ("POST", r"/api/find", find),
     ("POST", r"/api/export", export),
     ("POST", r"/api/export-preview", export_preview),
     ("POST", r"/api/keep", keep),

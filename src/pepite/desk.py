@@ -2,16 +2,21 @@
 
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import asdict
+from itertools import islice
 
 from . import export, store
 from .config import Config
 from .games import GAMES
+from .games.wow.finder import Query
 from .handoff import Handoff
 from .imports import IMPORT, ImportedRecording, Imports
 from .store import Part, Session
 from .studio import Studio
 from .timeline import Timelines
+
+PAGE_SIZE = 25
 
 
 def _part(p: Part) -> dict:
@@ -108,6 +113,27 @@ class Desk:
     def timeline(self, name: str, index: int) -> dict:
         s = self.session(name)
         return self._timeline_for(s.game).of_part(s, s.part(index))
+
+    def find(self, request: dict) -> dict:
+        query = Query.parse(request)
+        page = list(islice(self._plays(query), query.offset, query.offset + PAGE_SIZE + 1))
+        return {"results": page[:PAGE_SIZE], "more": len(page) > PAGE_SIZE}
+
+    def _plays(self, query: Query) -> Iterator[dict]:
+        sessions = self.store.sessions() + self.imports.sessions()
+        for session in sorted(sessions, key=lambda s: s.name, reverse=True):
+            if (query.date and session.day != query.date) or session.game != query.game:
+                continue
+            revision = session.pair.revision if isinstance(session, ImportedRecording) and session.pair else None
+            try:
+                parts = session.parts()
+            except FileNotFoundError:
+                continue
+            for part in parts:
+                if part.duration < 0.5:
+                    continue
+                for play in self.timelines[query.game].find(session, part, query):
+                    yield {"name": session.name, "part": part.index, "revision": revision, **play}
 
     def split(self) -> dict:
         s = self.store.live()
