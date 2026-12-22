@@ -18,6 +18,7 @@ export const getState = () => call('/api/state');
 export const getGames = () => call('/api/games');
 export const getPart = (name, part) => call('/api/part' + of(name, part));
 export const getTimeline = (name, part) => call('/api/timeline' + of(name, part));
+export const findPlays = query => call('/api/find', query);
 export const importRecording = file => request('/api/import', {
   method: 'POST', body: file,
   headers: { 'Content-Type': 'application/octet-stream', 'X-Pepite-Filename': encodeURIComponent(file.name) },

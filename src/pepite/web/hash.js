@@ -17,11 +17,10 @@ function save() {
 }
 on('*', save);
 
-// what the address asks for: { name, part, restore: { t, v: [a, b] | null, c: [a, b | null] | null } }
 export function read() {
   const h = new URLSearchParams(location.hash.slice(1)), name = h.get('s');
   if (!name) return null;
   const pair = k => (h.get(k) || '').split('-').map(x => x === '' ? null : +x);
-  return { name, part: +h.get('p') || 0,
+  return { name, part: +h.get('p') || 0, sync: h.get('sync'),
     restore: !h.has('t') && !h.has('v') && !h.has('c') ? null : { t: +h.get('t') || 0, v: h.get('v') ? pair('v') : null, c: h.get('c') ? pair('c') : null } };
 }
