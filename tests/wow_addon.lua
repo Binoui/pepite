@@ -204,3 +204,23 @@ server = server + 1
 update(56.26, 0.02)
 fire("PVP_MATCH_COMPLETE", 1)
 assert(PepiteEvents[8]:match("|3010|Ember|489|Warsong Gulch|match|2760|loss|"), PepiteEvents[8])
+
+function GetTimePreciseSec() return precise end
+precise, server = 100, 1797800200
+login()
+server = server + 2
+update(101.950, 1.950)
+server = server + 1
+update(102.017, 0.067)
+PepiteTag()
+local tagMs = tonumber(PepiteEvents[9]:match("^1|1797800200|5|1|(%d+)|"))
+assert(tagMs and tagMs >= 3000 and tagMs <= 3016, PepiteEvents[9])
+
+precise, server = 100, 1797800300
+login()
+server = server + 2
+update(101.984, 1.984)
+server = server + 1
+update(102.0003, 0.0163)
+PepiteTag()
+assert(PepiteEvents[10]:match("^1|1797800300|6|1|3000|"), PepiteEvents[10])
