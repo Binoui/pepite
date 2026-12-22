@@ -96,12 +96,14 @@ def desktop(folder):
             for _ in range(3):
                 previous = wait_for("preview playback", lambda: frame(previous))
             keys("ctrl+Return")
-            sidecar = wait_for("sample export", lambda: next(folder.glob("*.json"), None))
+            companion = wait_for("sample export", lambda: next(folder.glob("*.pepite.json"), None))
+            sidecar = companion.with_suffix("").with_suffix(".json")
             keys("ctrl+q")
             if app.wait(timeout=15):
                 raise RuntimeError("Desktop exited unsuccessfully")
     meta = json.loads(sidecar.read_text())
     check_clip(folder, meta, 2, 12)
+    assert json.loads(companion.read_text())["media"]["file"] == meta["file"]
     assert [(e["who"], e["t"]) for e in meta["events"]] == [("Ember", 6), ("Frost", 8)], meta
 
 

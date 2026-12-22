@@ -126,6 +126,7 @@ def test_export_writes_cs2_moments_in_clip_seconds(desk, media):
     meta = response.json()
     sidecar = json.loads((desk.inbox / meta["file"]).with_suffix(".json").read_text())
     assert sidecar == meta and sidecar["game"] == "cs2"
+    assert not (desk.inbox / meta["file"]).with_suffix(".pepite.json").exists()
     first, second = sidecar["events"]
     assert first == {"kind": "kill", "weapon": "weapon_ak47", "headshot": True, "t": pytest.approx(3.2, abs=0.1)}
     assert second == {"kind": "kill", "weapon": "weapon_glock", "headshot": False,

@@ -12,9 +12,12 @@ import re
 import threading
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import blake2s
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .addon import enrich
+from .gameplay import ITEMS, records, valid_label
 from .parse import Log, kind_of
 
 if TYPE_CHECKING:
@@ -139,6 +142,52 @@ def _moments(logs: list[Log] | list[Snapshot], w: Window, location: list[dict], 
     return sorted(out, key=lambda m: m["t"])
 
 
+def _gameplay(logs: list[Log] | list[Snapshot], w: Window) -> dict | None:
+    events, states, players, items = [], [], {}, {}
+    player, first = None, None
+    for log in logs:
+        if not log.evidence or log.last_at < w.t0:
+            continue
+        prefix = "log-"
+        if isinstance(log, Log) and log.path:
+            prefix += blake2s(log.path.name.encode(), digest_size=6).hexdigest() + "-"
+        for fact, row in records(log.evidence, prefix, w.t0, w.dur):
+            if player is None:
+                player = fact.player
+                players[player] = {}
+            elif fact.player != player:
+                return None
+            if first is None or fact.at < first[0]:
+                first = fact.at, log
+            for role in ("actor", "target"):
+                if role in row:
+                    players.setdefault(row[role], {})
+            spell = row.get("spell_id")
+            if spell in ITEMS:
+                item_id, name = ITEMS[spell]
+                items[spell] = {"item_id": item_id, "name": name, "spell_id": spell, "source": "log"}
+            (events if "t" in row else states).append(row)
+    if first is None:
+        return None
+    context = {"players": players}
+    at, log = first
+    at = max(at, w.t0)
+    since = max((b for _, b in log.breaks if b <= at), default=0)
+    zone = next((z for z in reversed(log.zones) if since <= z[0] <= at), None)
+    if zone and valid_label(zone[2]):
+        _, inst, name = zone
+        activity = kind_of(inst, name)
+        context.update(zone=name, activity="battleground" if activity == "bg" else activity)
+        if inst.isdecimal() and len(inst) <= 10:
+            context["zone_id"] = int(inst)
+    if items:
+        context["items"] = list(items.values())
+    source = {"kind": "combat_log", "scope": "Events and auras involving the player. Item names use spell ID lookups."}
+    events.sort(key=lambda e: e["t"])
+    states.sort(key=lambda s: s["start"])
+    return {"player": player, "context": context, "sources": {"log": source}, "events": events, "states": states}
+
+
 class CombatLogs:
     """Every combat log of one WoW install, kept up to date as WoW writes."""
 
@@ -167,6 +216,14 @@ class CombatLogs:
             log.update()
             out.append(log)
         return out
+
+    def gameplay(self, t0: float, dur: float) -> dict | None:
+        w = Window(t0, dur)
+        folder = self.folder()
+        with self._lock:
+            logs = self._covering(folder, w)
+            data = _gameplay(sorted(logs, key=lambda log: str(log.path)), w)
+        return enrich(folder.parent, t0, dur, data)
 
     def build(self, t0: float, dur: float) -> dict:
         w = Window(t0, dur)

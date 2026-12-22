@@ -1,0 +1,34 @@
+{
+  "format": "pepite", "version": "0.2", "game": "wow",
+  "media": {"file": "carry.mp4", "duration": 28},
+  "origin": {"session": "example-session", "start": 60},
+  "player": "Ember",
+  "context": {
+    "activity": "battleground", "zone": "Warsong Gulch",
+    "players": {"Ember": {"team": "Horde"}},
+    "items": [{"source": "addon", "item_id": 4984, "name": "Skull of Impending Doom", "spell_id": 5024}],
+    "match": {"source": "addon", "result": "win", "killing_blows": 2, "deaths": 1}
+  },
+  "sources": {
+    "log": {"kind": "combat_log", "scope": "Player casts and flag auras."},
+    "addon": {"kind": "addon", "scope": "Item names, simulated match totals and team score. Scorer unknown."}
+  },
+  "plays": [{
+    "title": "Blink with the flag", "by": "editor",
+    "start": 0, "end": 28,
+    "beats": [
+      {"anchor": "carry", "text": "Already carrying the Alliance flag."},
+      {"anchor": "skull", "text": "Skull of Impending Doom activates Flee."},
+      {"anchor": "blink", "text": "Blink while carrying."},
+      {"anchor": "score", "text": "Horde scores. The scorer is unknown."}
+    ]
+  }],
+  "events": [
+    {"id": "skull", "t": 12, "source": "log", "type": "cast_success", "actor": "Ember", "spell": "Flee", "spell_id": 5024},
+    {"id": "blink", "t": 18, "source": "log", "type": "cast_success", "actor": "Ember", "spell": "Blink", "spell_id": 1953},
+    {"id": "score", "t": 27, "source": "addon", "type": "score_change", "team": "Horde", "before": 1, "after": 2}
+  ],
+  "states": [
+    {"id": "carry", "start": 0, "end": 26.9, "active_before_clip": true, "prior_seconds": 2.1, "source": "log", "type": "flag_carry", "actor": "Ember", "flag": "Alliance"}
+  ]
+}

@@ -209,6 +209,99 @@ def test_retag_keeps_both_endpoints_and_counts_a_later_split_once(desk, media):
     assert [e["t"] - lead for e in events] == pytest.approx([0, 1.8, 3.8, 3.8], abs=0.05)
 
 
+def test_gameplay_refresh_after_export_preserves_originals_and_edits(desk, media):
+    session = use_media(media, desk.root, splits=(1,))
+    meta = desk.post("/api/export", {"name": NAME, "part": 1, "start": 1, "end": 7}).json()
+    clip = desk.inbox / meta["file"]
+    legacy = clip.with_suffix(".json").read_bytes()
+    path = clip.with_suffix(".pepite.json")
+    assert not path.exists()
+
+    log = CombatLog(desk.logs, T0).kill(T0 + 8, foe("Ash"))
+    log.write()
+    (session / "tags").write_text(f"{T0 + 9}\n")
+    refresh = [*RETAG, "--gameplay"]
+    assert "saved gameplay" in desk.run(refresh)
+    doc = json.loads(path.read_text())
+    assert doc["player"] == "Me"
+    assert doc["game"] == "wow" and doc["version"] == "0.2"
+    assert [e["type"] for e in doc["events"]] == ["killing_blow", "tag"]
+    assert doc["events"][1]["t"] == pytest.approx(2 + meta["offset"])
+    assert path.stat().st_mode & 0o077 == 0
+    before = path.stat().st_mtime_ns
+    assert desk.run(refresh) == ""
+    assert path.stat().st_mtime_ns == before
+
+    log.interrupt(T0 + 10, foe("Ash")).write()
+    assert "saved gameplay" in desk.run(refresh)
+    updated = json.loads(path.read_text())
+    assert updated["events"][:2] == doc["events"]
+    assert updated["events"][2]["type"] == "interrupt"
+    updated["editor_note"] = "Hold this frame"
+    path.write_text(json.dumps(updated))
+    assert "edited" in desk.run(refresh)
+    assert json.loads(path.read_text()) == updated
+    assert clip.with_suffix(".json").read_bytes() == legacy
+    assert len(desk.get("/api/state").json()["clips"]) == 1
+
+
+def test_refresh_adds_late_wow_save_to_existing_combat_log_once(desk, media):
+    use_media(media, desk.root)
+    CombatLog(desk.logs, T0 - 10).zone(T0 - 3, 489, "Warsong Gulch").kill(T0 + 4, foe("Ash")).write()
+    meta = desk.post("/api/export", {"name": NAME, "start": 1, "end": 8, "mode": "exact"}).json()
+    path = (desk.inbox / meta["file"]).with_suffix(".pepite.json")
+    [original] = json.loads(path.read_text())["events"]
+    save = desk.wow / "WTF" / "Account" / "Demo" / "SavedVariables" / "Pepite.lua"
+    save.parent.mkdir(parents=True)
+    save.write_text(f"""PepiteEvents = {{
+    "1|{int(T0)}|1|1|3400|Me|489|Warsong Gulch|tag|private",
+    "1|{int(T0)}|1|2|6400|Me|489|Warsong Gulch|flag_capture|Me|Alliance",
+    "1|{int(T0)}|1|3|12000|Me|489|Warsong Gulch|match|12000|win|2|1|3|100|0",
+}}
+""")
+    refresh = [*RETAG, "--gameplay"]
+    assert "saved gameplay" in desk.run(refresh)
+    updated = path.read_text()
+    assert "private" not in updated
+    doc = json.loads(updated)
+    assert doc["context"]["match"]["result"] == "win"
+    tag, kill, capture = doc["events"]
+    assert kill == original and kill["t"] == 3
+    assert (tag["type"], tag["t"], capture["type"], capture["t"]) == ("tag", 2, "flag_capture", 5)
+    assert desk.run(refresh) == "" and path.read_text() == updated
+
+
+def test_refresh_keeps_the_more_complete_export_when_log_is_truncated(desk, media):
+    use_media(media, desk.root)
+    log = CombatLog(desk.logs, T0).kill(T0 + 2, foe("Ash"))
+    log.kill(T0 + 4, foe("Ember")).write()
+    meta = desk.post("/api/export", {"name": NAME, "start": 1, "end": 7}).json()
+    path = (desk.inbox / meta["file"]).with_suffix(".pepite.json")
+    saved = path.read_bytes()
+    assert len(json.loads(saved)["events"]) == 2
+    CombatLog(desk.logs, T0).kill(T0 + 2, foe("Ash")).write()
+    assert "earlier evidence" in desk.run([*RETAG, "--gameplay"])
+    assert path.read_bytes() == saved
+
+
+def test_reserved_gameplay_name_and_bad_companion_do_not_block_other_clips(desk, media):
+    use_media(media, desk.root)
+    desk.inbox.mkdir()
+    orphan = desk.inbox / "2026-11-20_win-1.pepite.json"
+    orphan.write_text("handwritten")
+    data = {"name": NAME, "start": 1, "end": 8, "label": "win"}
+    first = desk.post("/api/export", data).json()
+    second = desk.post("/api/export", data).json()
+    assert first["file"] == "2026-11-20_win-2.mp4"
+    assert orphan.read_text() == "handwritten"
+    (desk.inbox / second["file"]).with_suffix(".pepite.json").symlink_to(orphan)
+    CombatLog(desk.logs, T0).kill(T0 + 3, foe("Ash")).write()
+    result = desk.run([*RETAG, "--gameplay"])
+    assert "not a regular file" in result and "saved gameplay" in result
+    assert orphan.read_text() == "handwritten"
+    assert (desk.inbox / first["file"]).with_suffix(".pepite.json").is_file()
+
+
 def test_write_leaves_existing_sidecar_whole_on_encode_error(tmp_path):
     from pepite import export
 

@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="PEPITE_TAG" header="PEPITE" category="ADDONS">
+        PepiteTag()
+    </Binding>
+</Bindings>

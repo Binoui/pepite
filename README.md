@@ -129,7 +129,7 @@ of the live recording or the most recent available session.
 2. Click **Clip** beside a moment to select up to 20 seconds before it and 4 seconds after it.
    For a tag, Pépite selects up to 30 seconds before it and 2 seconds after it.
 3. Drag the gold handles to trim the clip. Press **P** to preview it.
-4. Choose **Export clip** to save the MP4 and a JSON file with the events in the clip.
+4. Choose **Export clip** to save the MP4 and its inbox metadata.
 
 Without a combat log, use **I** and **O** to set the start and end. Press **B** for the last 30 seconds
 before the playhead. Press **Ctrl+Z** to undo a cut.
@@ -146,8 +146,23 @@ extra footage without moving your marks. Switch back to **Exact cut** if you
 want to exclude it.
 
 After export, choose **Show in folder** to select the MP4. This needs `gdbus`
-and a file manager that supports `org.freedesktop.FileManager1`. Notes and
-combat events stay in the local JSON file. Share just the MP4 to leave them out.
+and a file manager that supports `org.freedesktop.FileManager1`. Share just the
+MP4 to leave out the local JSON files, which can include player names.
+
+### Read the gameplay behind a clip
+
+When Pépite can match WoW gameplay to a clip, it saves a second file beside
+the video. For example, `duel.json` holds the inbox entry and
+`duel.pepite.json` holds the spells, health snapshots and effects that
+overlap the video. A flag carry can start before the clip. Times in this
+file follow the saved MP4, including any extra footage from Fast copy.
+
+The [optional WoW addon](docs/wow-addon.md) can supply in-game tags and
+results that the combat log leaves out. After a reload or logout, run
+`pepite retag --gameplay` to refresh earlier exports. It leaves the video,
+the original inbox entry and hand-edited companions alone.
+See the [clip format and reader](docs/clip-format/README.md) for a short
+timeline and an example search.
 
 ## Native Clipper
 
@@ -360,6 +375,7 @@ src/pepite/
   recorder.py       starts and stops gpu-screen-recorder with the game
   timeline.py       the game's events lined up with a recording
   export.py         cutting a clip, timing its events and writing its .json
+  gameplay.py       publishing local .pepite.json files for editors
   studio.py         project files and version discovery
   montage.py        source checks and FFmpeg montage export
   handoff.py        edit prompts, request history, and optional T3 handoff
@@ -407,9 +423,6 @@ sentence may read fields specific to its kind, such as `who`. Emit each field th
 The `tag` kind is reserved for your tags. An undeclared kind makes `/api/timeline` fail.
 `GET /api/games` gives the page the tables. `GET /api/timeline` gives the page every declared lane in order
 with its text ready to display.
-
-The [WoW addon proposal](docs/wow-addon.md) explores optional installation,
-in-game tags, and battleground events.
 
 ## License
 

@@ -108,6 +108,10 @@ def test_pair_adjust_restart_export_and_disconnect(desk, recording, source):
     assert meta == json.loads(clip.with_suffix(".json").read_text())
     assert meta["game"] == "wow" and meta["events"] == [
         {"kind": "kill", "who": "Ash", "t": pytest.approx(2, abs=0.1)}]
+    companion = clip.with_suffix(".pepite.json").read_text()
+    assert all(text not in companion for text in ("Unrelated", "Private", "Player-"))
+    [kill] = [e for e in json.loads(companion)["events"] if e["type"] == "killing_blow"]
+    assert kill["t"] == pytest.approx(2, abs=0.1)
     assert ffmpeg.duration(clip) == pytest.approx(5, abs=0.1)
     for _ in range(2):
         assert edit(desk, name, adjusted["revision"]).json() == {"sync": None}
