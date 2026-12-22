@@ -90,6 +90,14 @@ def test_wow_events_follow_the_saved_video_and_sound_through_retag(desk, source,
     assert meta["offset"] == pytest.approx(cue - 1.5, abs=0.001)
     [kill] = meta.pop("events")
     assert kill["who"] == "Foe" and kill["t"] == pytest.approx(cue, abs=0.005)
+    gameplay = json.loads(clip.with_suffix(".pepite.json").read_text())
+    assert gameplay["media"]["file"] == clip.name
+    assert gameplay["media"]["duration"] == pytest.approx(float(video["start_time"]) + len(frames) / 30, abs=0.001)
+    assert gameplay["origin"]["start"] == pytest.approx(meta["session_time"] - meta["offset"])
+    blows = [e for e in gameplay["events"] if e["type"] == "killing_blow"]
+    assert len(blows) == (3 if mode == "fast" else 1)
+    assert any(e["t"] == pytest.approx(cue, abs=0.005) for e in blows)
+    assert all(0 <= e["t"] < gameplay["media"]["duration"] for e in blows)
     if audio:
         samples = array.array("h", media_bytes("-i", clip, "-vn", "-ar", "48000", "-ac", "1", "-f", "s16le", "-"))
         tone = next(i for i, sample in enumerate(samples) if abs(sample) > 200)

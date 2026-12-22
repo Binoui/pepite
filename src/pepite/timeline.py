@@ -4,6 +4,7 @@ import time
 
 from .config import Config
 from .games import TAG, EventTimeline, Game, Heat, Kind, Spans
+from .games.wow.timeline import CombatLogs
 from .imports import ImportedRecording
 from .store import Part, Session
 
@@ -29,6 +30,24 @@ class Timelines:
         if isinstance(self.builder, EventTimeline):
             return self.builder.build(session.events(), t0, dur)
         return self.builder.build(t0, dur) if self.builder else {"lanes": {}, "moments": []}
+
+    def gameplay(self, session: Session, start: float, duration: float) -> dict | None:
+        """Return player evidence in seconds from the start of this recording window."""
+        if isinstance(session, ImportedRecording):
+            return session.pair.gameplay(start, duration) if session.pair else None
+        if not isinstance(self.builder, CombatLogs):
+            return None
+
+        data = self.builder.gameplay(session.clock().wall(start), duration)
+        if data:
+            for i, t in enumerate(session.tags()):
+                at = round(t - start, 6)
+                if 0 <= at < duration:
+                    data["sources"]["desktop"] = {"kind": "player", "scope": "Desktop tags"}
+                    data["events"].append({"id": f"desktop-{i}", "source": "desktop", "type": "tag",
+                                           "t": at, "actor": data["player"]})
+            data["events"].sort(key=lambda event: event["t"])
+        return data
 
     def of_part(self, session: Session, part: Part) -> dict:
         """One part's timeline for the page, in part seconds: every lane the game declares, in its order and

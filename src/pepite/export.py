@@ -1,6 +1,7 @@
 """Clips and their local JSON sidecars. Marks use part seconds and events use clip seconds."""
 
 import json
+import logging
 import os
 import re
 import stat
@@ -13,7 +14,7 @@ from datetime import datetime
 from math import isfinite
 from pathlib import Path
 
-from . import ffmpeg
+from . import ffmpeg, gameplay
 from .ffmpeg import Mode
 from .store import NotFound, Part, Session
 from .timeline import Timelines
@@ -66,7 +67,7 @@ class Inbox:
         root = self.path.resolve()
         entries: list[tuple[int, Path]] = []
         for j in self.path.glob("*.json"):
-            if j.name.startswith("."):
+            if j.name.startswith(".") or j.name.endswith(".pepite.json"):
                 continue
             try:
                 st = j.lstat()
@@ -109,7 +110,7 @@ class Inbox:
         while True:
             path = self.path / f"{day}_{slug}-{n}.mp4"
             n += 1
-            if os.path.lexists(path.with_suffix(".json")):
+            if any(os.path.lexists(path.with_suffix(ext)) for ext in (".json", ".pepite.json")):
                 continue
             try:
                 path.touch(exist_ok=False)
@@ -184,13 +185,21 @@ def export(inbox: Inbox, timelines: Timelines, session: Session, part: Part, mar
     except Exception:  # a combat log problem never costs the clip
         pass
     write(meta, dst)
+    if session.game == "wow":
+        try:
+            gameplay.publish(dst, session, timelines, meta["session_time"] - meta["offset"])
+        except Exception:
+            logging.getLogger(__name__).exception("Could not save gameplay for %s", dst.name)
     return meta
 
 
-def retag(inbox: Inbox, session_for: Callable[[str], Session], timeline_for: Callable[[str], Timelines | None]) -> None:
-    """Add the game's moments to exported clips that don't have them yet."""
+def retag(inbox: Inbox, session_for: Callable[[str], Session], timeline_for: Callable[[str], Timelines | None],
+          *, companions: bool = False) -> None:
+    """Backfill missing inbox moments or refresh the separate WoW companions."""
     for meta in inbox.clips():
-        if "events" in meta:
+        if companions and meta.get("game", "wow") != "wow":
+            continue
+        if not companions and "events" in meta:
             continue
         clip = inbox.path / meta["file"]
         try:
@@ -202,15 +211,26 @@ def retag(inbox: Inbox, session_for: Callable[[str], Session], timeline_for: Cal
             a = meta.get("session_time")
             if a is None:  # the first clips only say which part and where in it
                 a = session.clock(session.part(int(meta.get("part", 0)))).session(meta["start"])
-            length = meta["end"] - meta["start"]
             mode = Mode(meta["mode"])
             offset = meta.get("offset", 0.0)
+            if companions:
+                if game_id != "wow":
+                    continue
+                if mode == Mode.FAST and "offset" not in meta:
+                    raise ValueError("the original Fast copy offset is unknown")
+                if not isfinite(a - offset):
+                    raise ValueError("invalid clip origin")
+                if gameplay.publish(clip, session, timelines, a - offset):
+                    print(f"{clip.name}: saved gameplay")
+                continue
+            length = meta["end"] - meta["start"]
             if mode == Mode.FAST and "offset" not in meta:
                 offset = max(0.0, (ffmpeg.duration(clip) or length) - length)
             if not isfinite(offset):
                 raise ValueError("invalid clip offset")
             meta["events"] = clip_events(timelines, session, a, a + length, offset)
-        except (NotFound, RuntimeError, OSError, KeyError, ValueError, TypeError, OverflowError) as e:
+        except (NotFound, RuntimeError, OSError, KeyError, ValueError, TypeError, OverflowError,
+                subprocess.SubprocessError, RecursionError) as e:
             print(f"{clip.name}: skipped ({e})")
             continue
         write(meta, clip)

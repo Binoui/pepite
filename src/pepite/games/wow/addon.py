@@ -146,7 +146,7 @@ def enrich(folder: Path, t0: float, dur: float, data: dict | None) -> dict | Non
         if zone_id == 489 or len(matches) == 1:
             context.setdefault("activity", "battleground")
         elif any(r.fact["type"] == "duel_win" for r in records.values()):
-            context.setdefault("activity", "duel")
+            context["activity"] = "duel"
     if len(matches) == 1:
         context["match"] = matches[0].fact
 

@@ -14,6 +14,10 @@ BINARY = os.environ.get("PEPITE_DESKTOP")
 pytestmark = [needs_ffmpeg, pytest.mark.skipif(not BINARY, reason="set PEPITE_DESKTOP to test the native Clipper")]
 
 
+def inbox_metadata(desk):
+    return [p for p in desk.inbox.glob("*.json") if not p.name.endswith(".pepite.json")]
+
+
 @contextmanager
 def clipper(desk, tmp_path, *, video=True):
     desk.start()
@@ -87,8 +91,8 @@ def test_zoom_and_scrub_outside_timeline(desk, media, tmp_path):
         keys("i")
         mouse(1210, 716, "click", "1")
         keys("o", "ctrl+Return")
-        wait_until(lambda: any(desk.inbox.glob("*.json")))
-    [sidecar] = desk.inbox.glob("*.json")
+        wait_until(lambda: inbox_metadata(desk))
+    [sidecar] = inbox_metadata(desk)
     meta = json.loads(sidecar.read_text())
     assert meta["start"] == pytest.approx(12, abs=0.1)
     assert 12.5 < meta["end"] < 23
@@ -102,8 +106,8 @@ def test_game_overview_keeps_full_part_when_trimming(desk, media, tmp_path):
         mouse(315, 716, "click", "--repeat", "6", "4")
         mouse(1010, 573, "click", "1")
         keys("o", "ctrl+Return")
-        wait_until(lambda: any(desk.inbox.glob("*.json")))
-    [sidecar] = desk.inbox.glob("*.json")
+        wait_until(lambda: inbox_metadata(desk))
+    [sidecar] = inbox_metadata(desk)
     meta = json.loads(sidecar.read_text())
     assert meta["start"] == pytest.approx(2, abs=0.1)
     assert 12 <= meta["end"] < 14
@@ -120,8 +124,8 @@ def test_pan_from_a_game_marker_keeps_playback_and_moves_the_seek_target(desk, m
         keys("i")
         mouse(800, 600, "click", "1")
         keys("o", "ctrl+Return")
-        wait_until(lambda: any(desk.inbox.glob("*.json")))
-    [sidecar] = desk.inbox.glob("*.json")
+        wait_until(lambda: inbox_metadata(desk))
+    [sidecar] = inbox_metadata(desk)
     meta = json.loads(sidecar.read_text())
     assert (meta["start"], meta["end"]) == pytest.approx((2, 14.5), abs=0.1)
 
@@ -136,8 +140,8 @@ def test_zoom_keeps_a_marker_under_the_pointer_and_show_all_restores_the_scale(d
         mouse(481, 548, "click", "1")
         mouse(1080, 600, "click", "1")
         keys("o", "ctrl+Return")
-        wait_until(lambda: any(desk.inbox.glob("*.json")))
-    [sidecar] = desk.inbox.glob("*.json")
+        wait_until(lambda: inbox_metadata(desk))
+    [sidecar] = inbox_metadata(desk)
     meta = json.loads(sidecar.read_text())
     assert 12 <= meta["start"] < 14
     assert meta["end"] == pytest.approx(20, abs=0.1)
@@ -153,8 +157,8 @@ def test_browsing_moments_preserves_the_zoomed_cut(desk, media, tmp_path):
         keys("n")
         mouse(574, 716, "click", "1")
         keys("o", "ctrl+Return")
-        wait_until(lambda: any(desk.inbox.glob("*.json")))
-    [sidecar] = desk.inbox.glob("*.json")
+        wait_until(lambda: inbox_metadata(desk))
+    [sidecar] = inbox_metadata(desk)
     meta = json.loads(sidecar.read_text())
     assert (meta["start"], meta["end"]) == pytest.approx((6, 7), abs=0.1)
 
@@ -169,10 +173,10 @@ def test_clip_from_second_part(desk, media, tmp_path):
         wait_for_frame(frame, first)
         keys("space", "ctrl+Return")
         for _ in range(100):
-            if list(desk.inbox.glob("*.json")):
+            if inbox_metadata(desk):
                 break
             time.sleep(0.1)
-    [sidecar] = desk.inbox.glob("*.json")
+    [sidecar] = inbox_metadata(desk)
     meta = json.loads(sidecar.read_text())
     assert meta["mode"] == "exact"
     assert meta["part"] == 1
@@ -211,13 +215,17 @@ def test_clip_from_import_after_restart(desk, media, tmp_path, paired, mode):
         if mode == "fast":
             keys("f")
         keys("Right", "Right", "i", "l", "o", "ctrl+Return")
-        wait_until(lambda: any(desk.inbox.glob("*.json")))
-    [sidecar] = desk.inbox.glob("*.json")
+        wait_until(lambda: inbox_metadata(desk))
+    [sidecar] = inbox_metadata(desk)
     meta = json.loads(sidecar.read_text())
     assert meta["mode"] == mode
     assert meta["session"] == name
     assert (meta["start"], meta["end"]) == pytest.approx((2, 12), abs=0.1)
+    gameplay = sidecar.with_suffix(".pepite.json")
+    assert gameplay.is_file() == paired
     if paired:
+        assert [e["target"] for e in json.loads(gameplay.read_text())["events"]
+                if e["type"] == "killing_blow"] == ["Ash", "Ember"]
         first, second = meta["events"]
         assert (first["who"], second["who"]) == ("Ash", "Ember")
         assert second["multi"] == 2

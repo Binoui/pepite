@@ -22,6 +22,7 @@ USAGE = """usage: pepite <command>
   tag         tag this moment of the live session, right after a play worth clipping (Alt+F12)
   split       start a new part of the live session; no gap, it is only a mark (Alt+F11)
   retag       add the game's moments to clips that were exported without them
+  retag --gameplay  create or refresh local WoW clip companions from logs and addon saves
   setup cs2   install Counter-Strike 2's Game State Integration config
   watch       the recorder itself (autostart runs it as the pepite-recorder service)
   serve       Pépite's page (autostart runs it as the pepite service)"""
@@ -164,9 +165,9 @@ def main() -> None:
             from .desk import Desk
             from .server import serve
             serve(Desk(cfg))
-        case ["retag"]:
+        case ["retag"] | ["retag", "--gameplay"]:
             from .desk import Desk
-            Desk(cfg).retag()
+            Desk(cfg).retag(companions="--gameplay" in sys.argv[2:])
         case ["setup", "cs2"]:
             from .games.cs2.collect import setup
             try:

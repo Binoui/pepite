@@ -16,6 +16,7 @@ from hashlib import blake2s
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .addon import enrich
 from .gameplay import ITEMS, records, valid_label
 from .parse import Log, kind_of
 
@@ -218,9 +219,11 @@ class CombatLogs:
 
     def gameplay(self, t0: float, dur: float) -> dict | None:
         w = Window(t0, dur)
+        folder = self.folder()
         with self._lock:
-            logs = self._covering(self.folder(), w)
-            return _gameplay(sorted(logs, key=lambda log: str(log.path)), w)
+            logs = self._covering(folder, w)
+            data = _gameplay(sorted(logs, key=lambda log: str(log.path)), w)
+        return enrich(folder.parent, t0, dur, data)
 
     def build(self, t0: float, dur: float) -> dict:
         w = Window(t0, dur)

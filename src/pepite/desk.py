@@ -151,5 +151,5 @@ class Desk:
         s.unkeep()
         return {"name": s.name, "kept": s.kept}
 
-    def retag(self) -> None:
-        export.retag(self.inbox, self.session, self.timelines.get)
+    def retag(self, *, companions: bool = False) -> None:
+        export.retag(self.inbox, self.session, self.timelines.get, companions=companions)
