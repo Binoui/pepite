@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import re
 import threading
-from dataclasses import dataclass
 from datetime import datetime
 from hashlib import blake2s
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ...clock import Clock
 from .addon import enrich
 from .gameplay import ITEMS, records, valid_label
 from .parse import Log, kind_of
@@ -32,18 +32,17 @@ GROUP_STEP = 60.0  # the group lane is worked out in steps this long
 PULL = {True: "killed", False: "wipe", None: "pulled"}
 
 
-@dataclass(frozen=True)
 class Window:
-    """A stretch of wall-clock time; what comes out is in seconds from its start."""
-    t0: float
-    dur: float
+    """The wall bounds of a video range and the clock for positions inside it."""
 
-    @property
-    def t1(self) -> float:
-        return self.t0 + self.dur
+    def __init__(self, origin: float | Clock, dur: float):
+        self.clock = origin if isinstance(origin, Clock) else Clock(origin)
+        self.dur = dur
+        self.t0 = self.clock.wall(0)
+        self.t1 = self.clock.wall(dur)
 
     def rel(self, wall: float) -> float:
-        return round(wall - self.t0, 3)
+        return round(self.clock.of_wall(wall), 3)
 
     def clip(self, a: float, b: float) -> tuple[float, float] | None:
         """The part of wall-clock a..b that is inside the window, if any."""
@@ -86,8 +85,8 @@ def _group(logs: list[Log], w: Window) -> list[dict]:
             intervals.setdefault(key, []).extend(ivs)
     out, prev = [], ""
     for i in range(int(w.dur // GROUP_STEP) + 1):
-        a = w.t0 + i * GROUP_STEP
-        b = min(w.t1, a + GROUP_STEP)
+        a = w.clock.wall(i * GROUP_STEP)
+        b = w.clock.wall(min(w.dur, (i + 1) * GROUP_STEP))
         here = {k for k, ivs in intervals.items() if any(x <= b and y >= a for x, y in ivs)}
         names = sorted({n for n, _ in here})
         raid = len(names)
@@ -111,7 +110,7 @@ def _heat(logs: list[Log] | list[Snapshot], w: Window) -> dict:
     for lg in logs:
         for src, dst in ((lg.out, out), (lg.inc, taken)):
             for sec, amount in src.items():
-                i = int(sec - w.t0)
+                i = int(w.clock.of_wall(sec))
                 if 0 <= i < n:
                     dst[i] += amount
     return {"up": out, "down": taken}
@@ -121,8 +120,9 @@ def _moments(logs: list[Log] | list[Snapshot], w: Window, location: list[dict], 
     out, streak, last_kill = [], 0, None
     for e in sorted((e for lg in logs for e in lg.moments), key=lambda e: e["at"]):
         if e["kind"] == "kill":  # a streak can start before the window
-            streak = streak + 1 if last_kill is not None and e["at"] - last_kill <= MULTI_GAP else 1
-            last_kill = e["at"]
+            kill = w.clock.of_wall(e["at"])
+            streak = streak + 1 if last_kill is not None and kill - last_kill <= MULTI_GAP else 1
+            last_kill = kill
         if w.t0 <= e["at"] <= w.t1:
             x = {k: v for k, v in e.items() if k != "at"}
             x["t"] = w.rel(e["at"])
@@ -133,9 +133,10 @@ def _moments(logs: list[Log] | list[Snapshot], w: Window, location: list[dict], 
     if len(crits) >= 20:
         big: list[tuple[float, int, str]] = []
         for at, amount, spell in crits[:max(1, int(len(crits) * BIG_SHARE))]:
-            if all(abs(at - b[0]) > BIG_GAP for b in big):
-                big.append((at, amount, spell))
-        out += [{"t": w.rel(at), "kind": "big", "who": spell, "amount": amount} for at, amount, spell in big]
+            t = w.clock.of_wall(at)
+            if all(abs(t - b[0]) > BIG_GAP for b in big):
+                big.append((t, amount, spell))
+        out += [{"t": round(at, 3), "kind": "big", "who": spell, "amount": amount} for at, amount, spell in big]
     out += [{"t": s["a"], "kind": "zone", "who": s["label"]} for s in location if s["kind"] != "world" and s["a"] > 0]
     out += [{"t": f["b"], "kind": "boss", "who": f["label"]}
             for f in fights if f["kind"] == "killed" and f["b"] < w.dur]
@@ -151,7 +152,7 @@ def _gameplay(logs: list[Log] | list[Snapshot], w: Window) -> dict | None:
         prefix = "log-"
         if isinstance(log, Log) and log.path:
             prefix += blake2s(log.path.name.encode(), digest_size=6).hexdigest() + "-"
-        for fact, row in records(log.evidence, prefix, w.t0, w.dur):
+        for fact, row in records(log.evidence, prefix, w.clock, w.dur):
             if player is None:
                 player = fact.player
                 players[player] = {}
@@ -217,22 +218,22 @@ class CombatLogs:
             out.append(log)
         return out
 
-    def gameplay(self, t0: float, dur: float) -> dict | None:
+    def gameplay(self, t0: float | Clock, dur: float) -> dict | None:
         w = Window(t0, dur)
         folder = self.folder()
         with self._lock:
             logs = self._covering(folder, w)
             data = _gameplay(sorted(logs, key=lambda log: str(log.path)), w)
-        return enrich(folder.parent, t0, dur, data)
+        return enrich(folder.parent, w.clock, dur, data)
 
-    def build(self, t0: float, dur: float) -> dict:
+    def build(self, t0: float | Clock, dur: float) -> dict:
         w = Window(t0, dur)
         folder = self.folder()
         with self._lock:
             logs = self._covering(folder, w)
             location, fights = _location(logs, w), _fights(logs, w)
             loading = [{"a": c[0], "b": c[1], "kind": "loading"}
-                       for a, b in _loading(folder, datetime.fromtimestamp(t0).year) if (c := w.clip(a, b))]
+                       for a, b in _loading(folder, datetime.fromtimestamp(w.t0).year) if (c := w.clip(a, b))]
             return {"lanes": {"where": location + loading, "bosses": fights, "group": _group(logs, w),
                               "action": _heat(logs, w)},
                     "moments": _moments(logs, w, location, fights)}

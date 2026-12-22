@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
 
+from ...clock import Clock
+
 
 @dataclass(frozen=True)
 class _Record:
@@ -17,10 +19,10 @@ class _Record:
     fact: dict
     duration: float = 0
 
-    def overlaps(self, t0: float, dur: float) -> bool:
+    def overlaps(self, dur: float) -> bool:
         if self.duration:
-            return self.at > t0 and self.at - self.duration < t0 + dur
-        return t0 <= self.at < t0 + dur and round(self.at - t0, 4) < dur
+            return self.at > 0 and self.at - self.duration < dur
+        return 0 <= self.at < dur and round(self.at, 4) < dur
 
 
 _TOTALS = ("killing_blows", "deaths", "honorable_kills", "damage", "healing")
@@ -42,7 +44,7 @@ def _name(text: str) -> str:
     return text
 
 
-def _decode(line: str) -> _Record | None:
+def _decode(line: str, clock: Clock) -> _Record | None:
     version, server, run, seq, ms, player, map_id, zone, kind, *fields = line.split("|")
     if version != "1":
         return None
@@ -53,7 +55,8 @@ def _decode(line: str) -> _Record | None:
         zone = ""
     anchor, elapsed = _number(server), _number(ms)
     uid = f"addon-{anchor}-{_number(run)}-{_number(seq)}"
-    at = anchor + elapsed / 1000
+    # Only the login timestamp follows the PC clock. Elapsed time keeps running across clock changes.
+    at = round(clock.of_wall(anchor) + elapsed / 1000, 6)
     fact = {"source": "addon"}
     duration = 0
     match kind, fields:
@@ -79,7 +82,7 @@ def _decode(line: str) -> _Record | None:
     return _Record(uid, at, player, zone_id, zone, fact, duration)
 
 
-def _records(path: Path) -> Iterator[_Record]:
+def _records(path: Path, clock: Clock) -> Iterator[_Record]:
     try:
         if not path.is_file():
             return
@@ -94,28 +97,29 @@ def _records(path: Path) -> Iterator[_Record]:
         for line in array[1].splitlines():
             if match := _LINE.fullmatch(line):
                 try:
-                    record = _decode(match[1])
+                    record = _decode(match[1], clock)
                 except ValueError:
                     continue
                 if record:
                     yield record
 
 
-def enrich(folder: Path, t0: float, dur: float, data: dict | None) -> dict | None:
-    """Add observations for one player in [t0, t0 + dur). Match totals apply only during the game."""
+def enrich(folder: Path, t0: float | Clock, dur: float, data: dict | None) -> dict | None:
+    """Add observations for one player in the clip. Match totals apply only during the game."""
     if dur <= 0:
         return data
+    clock = t0 if isinstance(t0, Clock) else Clock(t0)
     context = data["context"] if data else {}
     zone_id = context.get("zone_id")
     records = {}
     for path in sorted(folder.glob("WTF/Account/*/SavedVariables/Pepite.lua")):
         current = {}
-        for record in _records(path):
+        for record in _records(path, clock):
             if data and record.player != data["player"]:
                 continue
             if zone_id is not None and record.zone_id is not None and zone_id != record.zone_id:
                 continue
-            if record.overlaps(t0, dur):
+            if record.overlaps(dur):
                 if record.id in current and current[record.id] != record:
                     return data
                 current[record.id] = record
@@ -153,7 +157,7 @@ def enrich(folder: Path, t0: float, dur: float, data: dict | None) -> dict | Non
     data["sources"]["addon"] = {
         "kind": "addon",
         "scope": "Player tags, duel and flag announcements, team scores and personal match totals when available.",
-        "clock": "Whole seconds at login (server clock or client fallback) plus elapsed milliseconds.",
+        "clock": "Login time plus elapsed milliseconds. Older saves can include a login clock error.",
     }
     existing = {event["id"] for event in data["events"]}
     for r in records.values():
@@ -162,6 +166,6 @@ def enrich(folder: Path, t0: float, dur: float, data: dict | None) -> dict | Non
         for role in ("actor", "target"):
             if role in r.fact:
                 context["players"].setdefault(r.fact[role], {})
-        data["events"].append(dict(r.fact, id=r.id, t=round(r.at - t0, 4)))
+        data["events"].append(dict(r.fact, id=r.id, t=round(r.at, 4)))
     data["events"].sort(key=lambda event: event["t"])
     return data
