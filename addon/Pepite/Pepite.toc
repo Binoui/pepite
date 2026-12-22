@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Pépite
+## Notes: Mark a play with /pepite tag [label] and save PvP results for Pépite.
+## Version: 1
+## SavedVariables: PepiteRun, PepiteEvents
+
+Pepite.lua

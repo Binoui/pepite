@@ -1,110 +1,81 @@
 # Pépite addon for WoW Forever
 
-**Proposal, 18 December 2026.** No addon has shipped. Pépite already
-[records WoW, tags moments, and reads combat logs](../README.md#set-up-background-recording).
+Mark a play in game and add duel results or battleground context to a
+[clip timeline](clip-format/README.md). The addon is optional. Pépite can
+read combat events, spells and flag carries from existing logs without it.
 
-The best clip of the night might be the time you blinked past a warrior and
-watched him run off a cliff. The log can tell you when you cast Blink. You
-know why it was funny. The addon should help you mark that play without
-leaving the game and find it later without watching a whole session.
+## Install and try it
 
-## One optional install
+1. Copy the [Pepite folder](../addon/Pepite) into
+   `_forever_/Interface/AddOns/`. If you have the ZIP, extract it there.
+   Check that `Pepite/Pepite.toc` sits directly under `AddOns`.
+2. Start Forever and enable **Pépite** in AddOns. This build targets
+   Forever 1.60.1 (interface 16001). It has a simulated client test and
+   still needs an in-game trial.
+3. While recording, use `/pepite tag bridge bait` or assign **Tag a play**
+   in Key Bindings. The confirmation means WoW accepted the tag. Pépite's
+   desktop **Alt+F12** shortcut still marks the recording immediately.
+4. Type `/reload` when convenient or log out. WoW writes the addon's
+   [SavedVariables](https://warcraft.wiki.gg/wiki/Saving_variables_between_game_sessions)
+   then. A crash before the save can lose recent tags.
+5. Export a WoW clip covering the tag. For clips you already exported,
+   run `pepite retag --gameplay`. Check the resulting `.pepite.json`
+   beside the MP4. A second refresh should leave that file unchanged.
 
-> Install the Pépite addon for in-game tags and battleground history.
+Pépite reads `WTF/Account/*/SavedVariables/Pepite.lua` under the game
+folder containing the selected Logs directory. Set `PEPITE_WOW` to
+your `_forever_` folder if you have multiple installations. Imported
+recordings use only their paired logs.
 
-That's the setup we want to offer. Maintaining our own addon and data format
-means players can skip Nova Instance Tracker and other dependencies.
-Recording, desktop tags, and combat log analysis would still work on their own.
+## What appears in the clip
 
-The desktop app could also offer **Install WoW addon** once it finds the game.
-The [recorder](../src/pepite/recorder.py) already looks for `Wow.exe`. On the
-Steam Proton installation we checked, the process's working directory pointed
-straight to `_forever_`. It contained `Logs`, `Interface/AddOns`, and `WTF`.
-The executable path pointed to Wine.
-
-An explicit `PEPITE_WOW` setting takes priority. Otherwise, Pépite could check
-the running game's folder and remember it. If discovery fails or several
-installs match, the player can pick a folder. The app should distinguish
-**Addon installed** from **Data received** and explain when to use `/reload`.
-
-## Two ways to tag a play
-
-- **Alt+F12** stays immediate. The desktop app [saves the time](../src/pepite/desk.py)
-  in the live recording. When addon data arrives, Pépite could show the battleground,
-  score, and nearby objective changes around that tag.
-- **A WoW key binding** could mark a play without opening a menu. Optional
-  bindings for **Funny** or **Outplay** could capture why it mattered.
-  A command such as `/pepite tag bridge bait` could add a named tag.
-  The first trial needs to check which bindings work during combat.
-
-In Clipper, a player could filter for **My tags**, find **Funny**, and replay
-the lead-in. An interrupt or a base assault nearby would give the tag context.
-Only the player creates a personal tag. Game events have their own markers.
-
-### When a tag reaches the timeline
-
-WoW's [addon sandbox](https://www.better-addons.com/security/) prevents an
-addon from calling Pépite's local HTTP service. WoW normally writes
-[SavedVariables](https://warcraft.wiki.gg/wiki/Saving_variables_between_game_sessions)
-on a UI reload or logout. An in-game confirmation can acknowledge a tag,
-but the addon cannot confirm that Pépite recorded video. A crash before
-the next save can lose the tag.
-
-Each addon tag needs a stable ID, the time the player marked the play, and an optional
-label. Pépite would use the [recording clock](../src/pepite/clock.py) to place
-it in the right session and part, even after a split. Reading the same save
-twice must leave one marker. If no recording matches, leave the tag unmatched.
-Keep labels local by default and exclude chat and party rosters.
-
-## What belongs on the timeline
-
-| Source | What the player could find |
+| Observation | Evidence |
 |---|---|
-| Combat log | Flag carries, interrupts, dispels, and sequences of spells involving a particular opponent. |
-| Addon | Match results, personal scoreboard stats, score changes, and base assaults or defenses. Duel results are another possibility. |
-| Player | A tiny PvP interaction, a joke, a mistake, or a play worth reviewing. |
+| `tag` | Time and player. The optional label stays in the local WoW save. |
+| `duel_win` | A localized game announcement involving you. The actor won and the target lost. |
+| `flag_capture` | An English or French Warsong Gulch announcement names the carrier and flag. |
+| `score_change` | A recognized Warsong Gulch score widget showed an increase. The scorer remains unknown. |
+| `context.match` | One overlapping battleground with a known outcome. Personal killing blows, deaths, honorable kills, damage and healing appear when available. |
 
-For example, the addon could mark when Blacksmith came under attack and when
-the team defended it. Pépite could show the interrupts and kills between those
-events and offer the whole defense as an editable cut. A team defense alone
-doesn't establish who made the play.
+A flag aura ending can mean a drop or a capture. A duel can end at 1 HP.
+The desktop keeps these log facts separate from the addon's announcements.
+The addon discards announcement text and stores no chat, GUIDs or rosters.
+Names of participants in a play appear in the clip. Review the file before
+sharing it.
 
-Forever [restricts combat log events for addons](https://raw.githubusercontent.com/Gethe/wow-ui-source/forever/Interface/AddOns/Blizzard_APIDocumentationGenerated/CombatLogDocumentation.lua).
-The desktop [combat log parser](../src/pepite/games/wow/parse.py) can still read
-the file. The addon could offer automatic combat logging and report its status.
-[Battleground Map Forever](https://www.curseforge.com/wow/addons/battleground-map-forever)
-shows which objectives other addons can track. Pépite still needs its own
-in-game checks.
+## What the addon saves
 
-## What the addon could save
-
-The [clip format draft](clip-format/README.md) needs just a few facts from the
-addon. In a local duel the video showed the winner before the last Pyroblast
-landed. In Warsong Gulch the log showed a flag carry and the video showed a
-score change. Nova supplied the match result, but never named the scorer.
-
-Here is a proposed save for a fictional duel. The desktop app would turn the
-second record into a `duel_win` event after matching the clock to the recording.
+The account history holds the latest 2,048 records. Here is a fictional
+tag followed by a duel result.
 
 ```lua
-{ id = "run7", server_s = 1797800000, player = "Ember", zone = "Durotar",
-  events = {
-    { id = 1, elapsed_ms = 9000, type = "tag", label = "reflect" },
-    { id = 2, elapsed_ms = 18000, type = "duel_win", actor = "Ember", target = "Ash" }
-  }
+PepiteRun = 1
+PepiteEvents = {
+    "1|1797800000|1|1|125|Ember|1|Durotar|tag|reflect",
+    "1|1797800000|1|2|1500|Ember|1|Durotar|duel_win|Ember|Ash",
 }
 ```
 
-Start a new run at each clock anchor. Keep the run ID unique across reloads
-and deduplicate by run and event ID. A whole-second server clock limits
-precision even with millisecond offsets. Check alignment against the footage.
-Leave uncertain matches unplaced.
+Fields are version, epoch seconds at login, run, sequence, elapsed
+milliseconds, player, map ID, zone, event kind and its values. Reserved
+characters use percent escapes. The [desktop reader](../src/pepite/games/wow/addon.py)
+reads strings without evaluating Lua. It matches time, player and map when
+known and skips ambiguous saves. The addon uses the server clock if available
+and falls back to the client clock. Both report whole seconds at login.
+Check the footage before choosing a cut. A reload starts a new run and
+limits match coverage to time observed since the reload.
 
-Try a duel announcement and a flag capture first. Extract named participants
-from the game announcement and discard the message. If only the team score
-is available, save `score_change`. Keep match results and personal totals
-separate from timed events. Test what Forever actually exposes before making
-any of these fields mandatory.
+## Check the integration
+
+From the repository root with Lua 5.1 and the Python environment installed,
+run `PYTHONPATH=src .venv/bin/python tests/test_wow_addon.py`. The test
+loads the addon, simulates a duel, battleground and UI reload, then decodes
+the resulting save.
+
+For a live trial, mark two plays close together during combat. Check both
+times after a reload and refresh. Compare a duel result, a named capture
+and the final scoreboard with the footage. The client may hide widgets or
+scores. Missing values stay absent.
 
 ## Evidence from Forever 1.60.1
 
@@ -128,15 +99,3 @@ present in the files, without rating any play.
 - Pépite currently treats Darkspear Islands as a dungeon. Its
   [battleground list](../src/pepite/games/wow/parse.py) omits this
   [Forever battleground](https://news.blizzard.com/en-gb/article/24307308/battle-for-the-darkspear-islands-in-world-of-warcraft-forever).
-
-## What to validate first
-
-The first addon trial should follow one tagged play through a reload into
-both editors. Check the marker against the video, repeat the import, and try
-two tags close together. Test folder discovery with other launchers, too.
-
-Separately, flag carries and spell searches can start with existing logs.
-Low-health escapes, comebacks, and other suggested highlights need player
-review. The project owner should try them on familiar footage and flag missed
-plays and false positives before any ranking becomes a default. A good test
-includes a funny moment with no kill and a routine multikill nobody wants to save.
