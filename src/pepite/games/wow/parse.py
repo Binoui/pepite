@@ -4,14 +4,18 @@ A file is parsed once and then only for what WoW appends. Everything kept is in 
 (the log is written in local time); timeline.py cuts windows out of it.
 """
 
+import csv
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .gameplay import Track
+
 CONTINENTS = {"0", "1"}
 BGS = {"Alterac Valley", "Warsong Gulch", "Arathi Basin", "Eye of the Storm", "Strand of the Ancients",
-       "Isle of Conquest"}
+       "Isle of Conquest", "Darkspear Islands"}
 ARENAS = {"Ruins of Lordaeron", "The Ring of Valor", "Dalaran Sewers", "Tol'viron Arena"}
 MINE, PARTY, RAID, HOSTILE, PLAYER = 0x1, 0x2, 0x4, 0x40, 0x400  # unit flags
+SELF = MINE | PLAYER
 DAMAGE = {b"SPELL_DAMAGE", b"SPELL_PERIODIC_DAMAGE", b"SWING_DAMAGE", b"RANGE_DAMAGE", b"ENVIRONMENTAL_DAMAGE"}
 HEAL = {b"SPELL_HEAL", b"SPELL_PERIODIC_HEAL"}
 GROUP_GAP = 300.0  # a group member unseen this long has left (or wandered off)
@@ -48,6 +52,9 @@ class Log:
 
     def __init__(self, path: Path | None = None):
         self.path, self.pos = path, 0
+        self._line = 0
+        self._track = Track()
+        self.evidence = self._track.evidence
         self.moments: list[dict] = []                    # {"at", "kind", "who"?, "spell"?}
         self.crits: list[tuple[float, int, str]] = []    # your crits: (at, amount, spell)
         self.out: dict[int, int] = {}                    # epoch second -> your damage + effective healing
@@ -80,6 +87,7 @@ class Log:
                 self.feed(line)
 
     def feed(self, line: bytes) -> None:
+        self._line += 1
         try:
             self._feed(line)
         except (ValueError, IndexError, OverflowError, OSError):
@@ -119,13 +127,18 @@ class Log:
         if ev == b"COMBAT_LOG_VERSION":
             if self.last_at:
                 self.breaks.append((self.last_at, at))
+                self._track.close(self.last_at)
+            self._track.advanced = f[1:4] == [b"22", b"ADVANCED_LOG_ENABLED", b"1"]
             self.last_at = at
             return
         self.last_at = at
         if ev == b"ZONE_CHANGE":
             name = _name(f[2])
             if name != "UNKNOWN AREA":
-                self.zones.append((at, f[1].decode(), name))
+                inst = f[1].decode()
+                if self.zones and inst != self.zones[-1][1]:
+                    self._track.close(at)
+                self.zones.append((at, inst, name))
             return
         if ev == b"ENCOUNTER_START":
             self.fights.append([at, None, _name(f[2]), None, f[1]])
@@ -139,6 +152,12 @@ class Log:
         if len(f) < 9:
             return
         sf, df = _flags(f[3]), _flags(f[7])
+        mine = sf & SELF == SELF and f[1].startswith(b"Player-")
+        if mine or (df & SELF == SELF and f[5].startswith(b"Player-")):
+            try:
+                self._track.feed(at, self._line, body, mine)
+            except (csv.Error, IndexError, ValueError, OverflowError):
+                pass
         for name, fl in ((f[2], sf), (f[6], df)):
             if self.path is not None and fl & PLAYER and fl & (PARTY | RAID) and not fl & MINE and name != b"nil":
                 self._see(name, fl, at)
