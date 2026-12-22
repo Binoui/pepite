@@ -179,16 +179,20 @@ def test_repeated_trims_use_mp4_seconds_and_overlapping_flag_carries(desk, media
     assert "until 7.00s" in interrupt
 
 
-def test_long_gameplay_retains_late_moments(desk, project):
+def test_long_gameplay_keeps_a_kill_between_tags_and_the_finish(desk, project):
     doc = example("carry", "second.mp4")
     doc.pop("plays")
+    doc["context"]["players"]["Ash"] = {}
     tags = [dict(t=i / 100, id=str(i), source="log", type="tag") for i in range(500)]
+    tags.insert(250, dict(t=2.5, id="kill", source="log", type="killing_blow", actor="Ember", target="Ash"))
     doc["events"] = tags + doc["events"] + [
         dict(t=27.5, id="hit", source="log", type="damage", target="Ember", amount=801, target_hp=1, spell="Fireball")]
     (desk.inbox / "second.pepite.json").write_text(json.dumps(doc))
     second, _ = sources(review(desk, project))
     summary = "\n".join(second["gameplay"]["summary"])
     assert len(summary) < 1500 and "Whole match [addon]" in summary
+    assert "more moments" in summary
+    assert summary.index("carries") < summary.index("2.50s  Ember kills Ash") < summary.index("Horde score")
     assert "Horde score changes from 1 to 2" in summary and "captures" not in summary
     assert "27.50s" in summary and "Ember has 1 HP" in summary
 

@@ -249,6 +249,7 @@ versions here. Open it in the desktop app to edit the sequence.
 5. Choose **Review prompt**. Check the instructions, local paths, clip notes, and game events.
    For WoW clips with [gameplay data](#read-the-gameplay-behind-a-clip), Studio includes a
    short summary for each cut and the path to the full `.pepite.json` file.
+   Studio lists up to 12 moments per cut, with priority for outcomes such as kills and captures.
    Times refer to the original MP4, even if you trimmed the clip.
 6. Choose **Copy prompt** and paste it into an editing agent that can access those files.
    The agent needs its own video tools and access to the output directory.

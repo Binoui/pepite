@@ -1,7 +1,10 @@
-from collections import deque
+import heapq
 from collections.abc import Iterator
 from operator import itemgetter
 from sys import float_info
+
+OUTCOMES = {"killing_blow", "death", "duel_win", "flag_capture", "score_change"}
+SUMMARY_LIMIT = 12
 
 
 def _time(value: float) -> float:
@@ -135,7 +138,7 @@ def describe(row: dict, items: dict[int, str]) -> str | None:
     return text
 
 
-def facts(clip: dict, anchors: dict, start: float, end: float) -> Iterator[str]:
+def facts(clip: dict, anchors: dict, start: float, end: float) -> Iterator[tuple[str, str]]:
     items = {item["spell_id"]: item["name"] for item in clip["context"].get("items", [])}
     for t, row in sorted(anchors.values(), key=itemgetter(0)):
         if t >= end:
@@ -149,23 +152,22 @@ def facts(clip: dict, anchors: dict, start: float, end: float) -> Iterator[str]:
             if row["end"] > end:
                 row = dict(row, open_at_end=True)
         if t >= start and (text := describe(row, items)):
-            yield f"  {t:6.2f}s  {text}  [{row['source']}]"
+            yield row["type"], f"  {t:6.2f}s  {text}  [{row['source']}]"
 
 
 def summary(clip: dict, anchors: dict, start: float, end: float) -> list[str]:
-    lines = heading(clip)
-    tail = deque(maxlen=8)
+    selected = []
     omitted = 0
-    for i, line in enumerate(facts(clip, anchors, start, end)):
-        if i < 4:
-            lines.append(line.lstrip())
-        else:
-            if len(tail) == tail.maxlen:
-                omitted += 1
-            tail.append(line.lstrip())
+    for i, (kind, line) in enumerate(facts(clip, anchors, start, end)):
+        priority = (kind in OUTCOMES, i < 4)
+        heapq.heappush(selected, (priority, i, line))
+        if len(selected) > SUMMARY_LIMIT:
+            heapq.heappop(selected)
+            omitted += 1
+    lines = heading(clip)
+    lines.extend(line.lstrip() for _, _, line in sorted(selected, key=itemgetter(1)))
     if omitted:
         lines.append(f"{omitted} more moments in the gameplay file")
-    lines.extend(tail)
     return [line if len(line) <= 160 else line[:159] + "…" for line in lines]
 
 
@@ -182,5 +184,5 @@ def read(clip: dict) -> list[str]:
             lines.append(f"  {t:6.2f}s  {beat['text']}{prior}  [{row['source']}]")
     if not clip.get("plays"):
         lines.append(f"{len(clip['events'])} events · {len(clip['states'])} states")
-        lines.extend(facts(clip, anchors, 0, clip["media"]["duration"]))
+        lines.extend(line for _, line in facts(clip, anchors, 0, clip["media"]["duration"]))
     return lines

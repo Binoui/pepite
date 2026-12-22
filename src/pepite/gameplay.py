@@ -71,7 +71,7 @@ def _check_fields(doc: dict) -> None:
     if any(row["type"] == "flag_carry" for row in doc["events"]):
         raise ValueError
     for state in doc["states"]:
-        if state["type"] in ("score_change", "duel_win", "killing_blow", "flag_capture"):
+        if state["type"] in clip_format.OUTCOMES:
             raise ValueError
         if any(state.get(key, True) is not True for key in ("active_before_clip", "open_at_end")):
             raise ValueError
