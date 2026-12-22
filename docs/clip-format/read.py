@@ -91,5 +91,43 @@ for play in clip.get("plays", []):
         lines.append(f"  {t:6.2f}s  {beat['text']}{prior}  [{row['source']}]")
         previous = t
 if not clip.get("plays"):
-    lines.append(f"{len(clip['events'])} events · {len(clip['states'])} states · no suggested plays")
+    lines.append(f"{len(clip['events'])} events · {len(clip['states'])} states")
+    items = {item["spell_id"]: item["name"] for item in context.get("items", [])}
+    for t, row in sorted(anchors.values(), key=lambda pair: pair[0]):
+        actor = row.get("actor", "")
+        target = row.get("target", "")
+        spell = row.get("spell", "")
+        match row["type"]:
+            case "flag_carry":
+                text = f"{actor} carries the {row['flag']} flag"
+                if row.get("active_before_clip"):
+                    prior = row.get("prior_seconds")
+                    text += f" (started {prior:.2f}s before the clip)" if prior else " (already held)"
+                text += " through the cut" if row.get("open_at_end") else f" until {row['end']:.2f}s"
+            case "duel_win":
+                text = f"{actor} wins the duel against {target}"
+            case "flag_capture":
+                text = f"{actor} captures the {row['flag']} flag"
+            case "score_change":
+                text = f"{row['team']} score changes from {row['before']} to {row['after']}"
+            case "tag":
+                text = "Player tag"
+            case "killing_blow":
+                text = f"{actor} kills {target}"
+            case "interrupt":
+                text = f"{actor} interrupts {target} ({row.get('interrupted', spell)})"
+            case "missed" if row.get("reason") == "REFLECT":
+                text = f"{target} reflects {actor}'s {spell}"
+            case "aura_broken_spell" if "broken_by" in row:
+                text = f"{row['broken_by']} breaks {spell} on {target}"
+            case "cast_success" if row.get("spell_id") in items:
+                item = items[row["spell_id"]]
+                text = f"{actor} uses {item}"
+                if spell and spell != item:
+                    text += f" ({spell})"
+            case "damage" | "periodic_damage" if row.get("target_hp") == 1 and "amount" in row:
+                text = f"{spell} hits {target} for {row['amount']}. {target} has 1 HP."
+            case _:
+                continue
+        lines.append(f"  {t:6.2f}s  {text}  [{row['source']}]")
 print("\n".join(lines))

@@ -1,8 +1,8 @@
 # Pépite clip format 0.2
 
-Draft, 22 December 2026. A clip has one optional companion, `duel.pepite.json`,
-beside `duel.mp4`. The [current exporter](../../src/pepite/export.py) still
-writes `duel.json` for the inbox. This draft leaves that file alone.
+Pépite writes `duel.pepite.json` beside `duel.mp4` when it can match gameplay
+to the video. The [exporter](../../src/pepite/export.py) still writes
+`duel.json` for the inbox. Version 0.2 is provisional.
 
 ## What an editor sees
 
@@ -22,15 +22,30 @@ Ember · Durotar · 12.00s
    10.60s  The big crit appears after the win.  [screen]
 ```
 
-Each line is an editor’s description. The bracket names the source of its
-timestamp. Open the video there to check the cut. In this example the duel
-announcement precedes the big damage number.
+The examples include suggested plays. Automatic exports leave those choices
+to the editor. Without plays the reader prints a short list of recorded facts,
+including interrupts, reflects and flag carries. The bracket names the source
+of each timestamp. Open the video there to check the cut.
+
+## Refresh an earlier clip
+
+Run `pepite retag --gameplay` after a UI reload or logout to include newly
+saved addon events. It also creates missing companions for older clips.
+Keep the recording, the original inbox JSON and the matching combat log.
+For imported video, sync the log again if you paired it before version 0.2.
+Pépite uses the saved sync for imports and reads addon data only for local
+recordings.
+
+The command skips clips with unknown Fast copy offsets. It keeps existing
+companions when earlier evidence is unavailable. It checks `generated_sha256`
+before replacing a file, so edits to the JSON prevent automatic updates.
+Keep a separate copy of your edits if you want to regenerate a companion.
 
 ## What the JSON keeps
 
 | Field | Meaning |
 |---|---|
-| `media` | MP4 filename and duration in seconds. Frame rate and dimensions are optional. |
+| `media` | MP4 filename and duration from timestamp zero, including any leading padding. Frame rate and dimensions are optional. |
 | `origin` | Optional local recording ID and the session second at which the MP4 starts. |
 | `player`, `context` | Whose screen we see, player aliases, map and activity. Optional `match` totals cover the whole game. |
 | `sources` | What each source actually covered. An omitted event may simply be outside that scope. |
@@ -90,5 +105,4 @@ the origin to get its recording time. Drop `origin` when sharing. The [schema](s
 checks structure. The reader also checks references, intervals and ordering.
 Neither can verify an editor's interpretation.
 
-See the [addon proposal](../wow-addon.md#what-the-addon-could-save) for
-the smallest records that would fill the gaps.
+See the [optional addon](../wow-addon.md#what-the-addon-saves) for the save format and clock limits.

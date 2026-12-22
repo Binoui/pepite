@@ -96,6 +96,3 @@ present in the files, without rating any play.
   instant casts in the combat log. The check looked for a cast event within
   half a second. That sample is a reason to keep the log as the source for
   combat events.
-- Pépite currently treats Darkspear Islands as a dungeon. Its
-  [battleground list](../src/pepite/games/wow/parse.py) omits this
-  [Forever battleground](https://news.blizzard.com/en-gb/article/24307308/battle-for-the-darkspear-islands-in-world-of-warcraft-forever).
