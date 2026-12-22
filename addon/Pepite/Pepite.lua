@@ -51,8 +51,10 @@ local function startClock(frame)
         end
         local now = elapsed()
         if previous and tick == second + 1 and dt <= 0.1 and now > previous and now - previous <= 100 then
-            local correction = (tick - epoch) * 1000 - math.floor((previous + now) / 2 + 0.5)
-            if correction >= 0 and correction < 1000 then refineOffset(correction) end
+            local boundary = (tick - epoch) * 1000
+            local earliest = math.max(0, boundary - now)
+            local latest = math.min(1000, boundary - previous)
+            if earliest <= latest then refineOffset(math.floor((earliest + latest) / 2)) end
             return self:SetScript("OnUpdate", nil)
         end
         previous, second = now, tick
