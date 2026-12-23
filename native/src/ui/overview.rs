@@ -323,10 +323,11 @@ impl Clipper {
                 label(format!("{}    {}{}", precise(m.t), m.text, more)).text_color(rgb(color(&m.kind)))
             }
             Some(Hit::Time(t)) => {
+                let zone = game.zone_at(t).map(|z| format!("    {z}")).unwrap_or_default();
                 let text = if let Some(a) = game.activity.get(t as usize) {
-                    format!("{}    {:.0} dealt or healed    {:.0} taken", precise(t), a.out, a.taken)
+                    format!("{}{}    {:.0} dealt or healed    {:.0} taken", precise(t), zone, a.out, a.taken)
                 } else {
-                    precise(t)
+                    format!("{}{}", precise(t), zone)
                 };
                 label(text).text_color(rgb(LIGHT))
             }

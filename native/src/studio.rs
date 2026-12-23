@@ -1,6 +1,6 @@
 mod view;
 use crate::{
-    desk::{Desk, Library, Project},
+    desk::{Desk, Library, PreparedPrompt, Project},
     montage::{Edit, MAX_CUTS, Timeline},
     player::{self, Command, Frame, Player},
 };
@@ -58,8 +58,10 @@ pub struct Studio {
 struct Editor {
     project: Option<Project>,
     title: String,
+    format: String,
     brief: String,
-    prompt: Option<String>,
+    prompt: Option<PreparedPrompt>,
+    handed_off: bool,
     timeline: Timeline,
     playback: Option<Playback>,
     position: f64,
@@ -83,11 +85,14 @@ fn preview_position(cursor: f64, reported: f64, was_paused: bool, paused: bool) 
 impl Editor {
     fn new(project: Option<Project>, timeline: Timeline) -> Self {
         let title = project.as_ref().map_or_else(|| "New montage".into(), |p| p.title.clone());
+        let format = project.as_ref().map_or_else(|| "montage".into(), |p| p.format.clone());
         Self {
             brief: project.as_ref().map(|p| p.brief.clone()).unwrap_or_default(),
             prompt: None,
+            handed_off: false,
             project,
             title,
+            format,
             timeline,
             playback: None,
             position: 0.,
@@ -102,6 +107,7 @@ impl Editor {
     fn dirty(&self) -> bool {
         self.project.as_ref().is_none_or(|p| {
             p.title != self.title
+                || p.format != self.format
                 || p.brief != self.brief
                 || p.sequence.as_deref() != Some(self.timeline.cuts())
         })
@@ -148,8 +154,10 @@ enum StudioAction {
     Back,
     AddClips,
     Inspect(Inspector),
+    SetFormat(&'static str),
     ReviewPrompt,
     CopyPrompt,
+    SendT3,
     Select(usize),
     Rename,
     Save,
@@ -377,9 +385,11 @@ impl Studio {
             (e.project.clone(), e.title.clone())
         };
         let cuts = e.timeline.cuts().to_vec();
+        let format = e.format.clone();
         let brief = e.brief.clone();
         self.busy = Some("Saving…");
-        let request = cx.background_spawn(async move { desk.save(project.as_ref(), &title, &brief, &cuts) });
+        let request =
+            cx.background_spawn(async move { desk.save(project.as_ref(), &title, &format, &brief, &cuts) });
         cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |studio, cx| {
@@ -388,6 +398,7 @@ impl Studio {
                     Ok(p) => {
                         let e = studio.editor.as_mut().unwrap();
                         e.title = p.title.clone();
+                        e.format = p.format.clone();
                         e.project = Some(p.clone());
                         cx.emit(Event::Saved(p));
                         if e.dirty() {
@@ -417,7 +428,11 @@ impl Studio {
                     let _ = this.update(cx, |studio, cx| {
                         studio.busy = None;
                         match result {
-                            Ok(text) => studio.editor.as_mut().unwrap().prompt = Some(text),
+                            Ok(prepared) => {
+                                let e = studio.editor.as_mut().unwrap();
+                                e.prompt = Some(prepared);
+                                e.handed_off = false;
+                            }
                             Err(err) => studio.message = format!("Could not prepare prompt. {err}"),
                         }
                         cx.notify();
@@ -455,6 +470,59 @@ impl Studio {
         }
     }
 
+    fn handoff(&mut self, action: &'static str, cx: &mut Context<Self>) {
+        let Some(e) = &mut self.editor else { return };
+        let Some(prepared) = e.prompt.clone() else { return };
+        if action == "copy" {
+            cx.write_to_clipboard(ClipboardItem::new_string(prepared.prompt.clone()));
+            if e.handed_off {
+                self.message = "Prompt copied".into();
+                cx.notify();
+                return;
+            }
+        } else if e.handed_off {
+            return;
+        }
+        e.handed_off = true;
+        self.busy = Some(if action == "t3" { "Sending to T3…" } else { "Recording copy…" });
+        let desk = self.desk.clone();
+        let request = cx.background_spawn(async move { desk.handoff(&prepared, action) });
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |studio, cx| {
+                studio.busy = None;
+                match result {
+                    Ok(entry) => {
+                        if let Some(e) = &mut studio.editor
+                            && let Some(p) = &mut e.project
+                        {
+                            p.history.insert(0, entry);
+                            cx.emit(Event::Saved(p.clone()));
+                        }
+                        studio.message = if action == "t3" {
+                            "Sent to T3. Follow the edit there; renders appear under Versions.".into()
+                        } else {
+                            "Prompt copied and recorded".into()
+                        };
+                    }
+                    Err(err) => {
+                        if let Some(e) = &mut studio.editor {
+                            e.handed_off = false;
+                        }
+                        studio.message = if action == "copy" {
+                            format!("Copied. Could not record version: {err}")
+                        } else {
+                            format!("Handoff failed. {err}")
+                        };
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn finish_name(&mut self) {
         if let Some(title) = self.rename.take()
             && !title.trim().is_empty()
@@ -483,8 +551,9 @@ impl Studio {
         self.finish_name();
         self.drag = None;
         if let Some(e) = &mut self.editor {
-            if !matches!(action, CopyPrompt | Save | Toggle | Home | Step(_) | Select(_)) {
+            if !matches!(action, CopyPrompt | SendT3 | Save | Toggle | Home | Step(_) | Select(_)) {
                 e.prompt = None;
+                e.handed_off = false;
             }
             let t = &e.timeline;
             let at = t.active().start + e.position - t.offset(t.selected());
@@ -503,13 +572,12 @@ impl Studio {
                         e.send(Command::Pause);
                     }
                 }
-                ReviewPrompt => self.save(AfterSave::Brief, cx),
-                CopyPrompt => {
-                    if let Some(prompt) = &e.prompt {
-                        cx.write_to_clipboard(ClipboardItem::new_string(prompt.clone()));
-                        self.message = "Prompt copied".into();
-                    }
+                SetFormat(format) => {
+                    e.format = format.into();
                 }
+                ReviewPrompt => self.save(AfterSave::Brief, cx),
+                CopyPrompt => self.handoff("copy", cx),
+                SendT3 => self.handoff("t3", cx),
                 CopyPath(i) | OpenVersion(i) => {
                     if let Some(p) = &e.project
                         && let Some(file) = p.versions.get(i)

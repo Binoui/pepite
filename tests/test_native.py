@@ -403,3 +403,51 @@ def test_append_to_active_and_saved_montage(desk, tmp_path):
         assert updated["brief"] == original["brief"]
         assert updated["sequence"][:-1] == original["sequence"]
         assert updated["sequence"][-1]["file"] == red
+
+
+def test_native_finder_opens_editable_cut_and_exports(desk, media, tmp_path):
+    use_media(media, desk.root)
+    (CombatLog(desk.logs, T0 - 5)
+     .zone(T0, 529, "Arathi Basin")
+     .kill(T0 + 10, foe("Vexen"))
+     .kill(T0 + 14, foe("Kaelen"))
+     .write())
+    with clipper(desk, tmp_path, video=False) as (keys, _, _, showing):
+        keys("ctrl+shift+f", "a", "r", "a", "t", "h", "i", "Tab", "k", "a", "e", "l", "e", "n", "Return")
+        time.sleep(0.8)
+        keys("Return")
+        wait_until(lambda: showing("Clip"))
+        time.sleep(0.8)
+        keys("ctrl+Return")
+        wait_until(lambda: inbox_metadata(desk))
+    [sidecar] = inbox_metadata(desk)
+    meta = json.loads(sidecar.read_text())
+    assert [e["who"] for e in meta["events"]] == ["Vexen", "Kaelen"]
+    assert meta["start"] == pytest.approx(0, abs=0.1)
+    assert meta["end"] == pytest.approx(19, abs=0.1)
+
+
+def test_native_studio_opens_short_project_and_saves_revision(desk, tmp_path):
+    blue, _, _ = saved_plays(desk)
+    desk.start()
+    created = desk.request("/api/project", {
+        "title": "Short test",
+        "format": "short",
+        "brief": "Cut tight.",
+        "clips": [blue],
+    }, {"Content-Type": "application/json"})
+    assert created.status == 200
+    project_id = created.json()["id"]
+    desk.stop()
+
+    with clipper(desk, tmp_path, video=False) as (keys, pixel, _, showing):
+        wait_until(lambda: pixel(390) == "blue")
+        keys("ctrl+o")
+        wait_until(lambda: showing("Studio") and pixel(450) == "blue")
+        keys("Right", "i", "ctrl+s")
+        project_path = desk.inbox / "studio" / project_id / "project.json"
+        wait_until(lambda: json.loads(project_path.read_text())["rev"] == 2)
+    saved = json.loads(project_path.read_text())
+    assert saved["format"] == "short"
+    assert saved["brief"] == "Cut tight."
+    assert saved["sequence"][0]["start"] == pytest.approx(1, abs=0.1)

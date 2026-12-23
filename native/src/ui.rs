@@ -67,6 +67,20 @@ fn color(kind: &str) -> u32 {
     }
 }
 
+fn moment_kind_label(kind: &str) -> String {
+    match kind {
+        "kill" => "Kills".into(),
+        "tag" => "Tags".into(),
+        "death" => "Deaths".into(),
+        "boss" => "Bosses".into(),
+        "interrupt" => "Interrupts".into(),
+        "big" => "Big hits".into(),
+        "bomb" => "Bombs".into(),
+        "zone" => "Zones".into(),
+        other => other.to_owned(),
+    }
+}
+
 pub(super) fn row() -> Div {
     div().flex().items_center()
 }
@@ -216,8 +230,21 @@ impl Clipper {
                         .child(icon("M3 9V5h6l2 2h10v13H3v-4 M2 13h11m-3-3 3 3-3 3", 16., LIGHT)),
                 );
         } else if self.library.recordings.iter().any(|r| r.live) {
-            tools =
-                tools.child(div().rounded_full().size(px(6.)).bg(rgb(0xff6a69))).child(label("Recording"));
+            tools = tools
+                .child(div().rounded_full().size(px(6.)).bg(rgb(0xff6a69)))
+                .child(label("Recording"))
+                .child(
+                    secondary(command("live-tag", "Tag", cx, |app, cx| app.act(Action::TagLive, cx)))
+                        .h(px(26.))
+                        .px_2()
+                        .text_size(px(12.)),
+                )
+                .child(
+                    secondary(command("live-split", "Split", cx, |app, cx| app.act(Action::SplitLive, cx)))
+                        .h(px(26.))
+                        .px_2()
+                        .text_size(px(12.)),
+                );
         }
         let refresh = command("refresh", "", cx, |app, cx| app.refresh(cx))
             .px_2()
@@ -360,12 +387,41 @@ impl Clipper {
 
     fn sidebar(&self, r: &Review, compact: bool, cx: &Context<Self>) -> Div {
         let moments = r.visible_moments().collect::<Vec<_>>();
-        let mut filters = row().gap_1().px_3().pb_1();
-        for (text, kind) in [("All", None), ("Kills", Some("kill")), ("Tags", Some("tag"))] {
+        let mut present: Vec<String> = Vec::new();
+        for kind in ["kill", "tag", "interrupt", "death", "boss", "big", "bomb", "zone"] {
+            if r.game.moments.iter().any(|m| m.kind == kind) {
+                present.push(kind.to_owned());
+            }
+        }
+        for m in &r.game.moments {
+            if !present.iter().any(|k| k == &m.kind) {
+                present.push(m.kind.clone());
+            }
+        }
+        let mut filters = row().flex_wrap().gap_1().px_3().pb_1();
+        let all_active = r.filter.is_none();
+        filters = filters.child(
+            command("filter-all", "All", cx, |app, cx| {
+                if let Some(review) = &mut app.current {
+                    review.filter = None;
+                    review.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    cx.notify();
+                }
+            })
+            .h(px(25.))
+            .px_2()
+            .text_size(px(12.))
+            .when(all_active, |d| d.bg(rgb(HOVER)))
+            .when(!all_active, |d| d.text_color(rgb(MUTED))),
+        );
+        for (idx, kind) in present.into_iter().enumerate() {
+            let text = moment_kind_label(&kind);
+            let active = r.filter.as_deref() == Some(kind.as_str());
+            let target = kind.clone();
             filters = filters.child(
-                command(text, text, cx, move |app, cx| {
+                command(("filter-kind", idx), text, cx, move |app, cx| {
                     if let Some(review) = &mut app.current {
-                        review.filter = kind;
+                        review.filter = Some(target.clone());
                         review.scroll.scroll_to_item(0, ScrollStrategy::Top);
                         cx.notify();
                     }
@@ -373,8 +429,8 @@ impl Clipper {
                 .h(px(25.))
                 .px_2()
                 .text_size(px(12.))
-                .when(r.filter == kind, |d| d.bg(rgb(HOVER)))
-                .when(r.filter != kind, |d| d.text_color(rgb(MUTED))),
+                .when(active, |d| d.bg(rgb(HOVER)))
+                .when(!active, |d| d.text_color(rgb(MUTED))),
             );
         }
         let mut side = div()
@@ -424,7 +480,7 @@ impl Clipper {
                 .py_2()
                 .flex_1(),
             );
-            if r.recording.imported && !r.recording.synced {
+            if r.recording.imported && !r.recording.synced() {
                 side = side.child(
                     secondary(command("sync-log", "Sync WoW log", cx, |app, cx| app.sync_log(cx))).m_2(),
                 );
@@ -451,6 +507,43 @@ impl Clipper {
                     .justify_center()
                     .text_color(rgb(GOLD))
                     .bg(rgb(0x342c1c)),
+            );
+        }
+        if r.recording.imported
+            && let Some(sync) = &r.recording.sync
+        {
+            let can_align = self.paused_sync_time(&r.recording.part).is_some() && !self.ingest.busy();
+            side = side.child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .child(label(format!("Synced: {}", sync.anchor)).truncate())
+                    .child(
+                        row()
+                            .mt_1()
+                            .gap_1p5()
+                            .child(
+                                secondary(command("align-log", "Align to frame", cx, |app, cx| {
+                                    app.adjust_sync_log(cx)
+                                }))
+                                .flex_1()
+                                .h(px(25.))
+                                .text_size(px(11.))
+                                .when(!can_align, |d| d.opacity(0.45)),
+                            )
+                            .child(
+                                secondary(command("detach-log", "Detach", cx, |app, cx| {
+                                    app.detach_sync_log(cx)
+                                }))
+                                .h(px(25.))
+                                .px_2()
+                                .text_size(px(11.))
+                                .text_color(rgb(MUTED)),
+                            ),
+                    ),
             );
         }
         side
@@ -661,6 +754,18 @@ impl Clipper {
                     if self.keeping.is_some() { "Keeping…" } else { "Keep range" },
                     "",
                     Keep,
+                    self.keeping.is_none(),
+                )
+                .bg(rgb(BG))
+                .text_color(rgb(MUTED)),
+            );
+        } else if r.recording.kept {
+            toolbar = toolbar.child(
+                button(
+                    cx,
+                    if self.keeping.is_some() { "Updating…" } else { "Unkeep" },
+                    "",
+                    Unkeep,
                     self.keeping.is_none(),
                 )
                 .bg(rgb(BG))

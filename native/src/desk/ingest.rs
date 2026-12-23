@@ -102,6 +102,24 @@ impl Desk {
         )?;
         Ok(())
     }
+
+    pub(crate) fn adjust_log(&self, name: &str, revision: &str, video_t: f64) -> Result<()> {
+        ensure!(session_name(name), "Invalid import name");
+        self.post::<serde::de::IgnoredAny>(
+            "/api/log-adjust",
+            serde_json::json!({"name": name, "revision": revision, "video_t": video_t}),
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn detach_log(&self, name: &str, revision: &str) -> Result<()> {
+        ensure!(session_name(name), "Invalid import name");
+        self.post::<serde::de::IgnoredAny>(
+            "/api/log-detach",
+            serde_json::json!({"name": name, "revision": revision}),
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

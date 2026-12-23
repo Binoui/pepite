@@ -1,5 +1,5 @@
 use crate::{
-    Clipper, Command, Tab,
+    Clipper, Command, Notice, Tab,
     desk::{Desk, Part},
     ui::{self, GOLD, HOVER, LINE, PANEL, row},
 };
@@ -56,7 +56,7 @@ impl Clipper {
 
     pub(super) fn sync_log(&mut self, cx: &mut Context<Self>) {
         let Some(review) = &mut self.current else { return };
-        if !review.recording.imported || review.recording.synced || self.ingest.busy() {
+        if !review.recording.imported || review.recording.synced() || self.ingest.busy() {
             return;
         }
         review.cancel_probe();
@@ -142,19 +142,64 @@ impl Clipper {
         cx.notify();
     }
 
-    fn sync_time(&self, part: &Part) -> Option<f64> {
+    pub(super) fn adjust_sync_log(&mut self, cx: &mut Context<Self>) {
+        if self.ingest.busy() {
+            return;
+        }
+        let Some(review) = &self.current else { return };
+        let Some(sync) = &review.recording.sync else { return };
+        let Some(time) = self.paused_sync_time(&review.recording.part) else {
+            self.notice = Notice::Message("Pause on the matching frame to align the synced log.".into());
+            cx.notify();
+            return;
+        };
+        let name = review.recording.part.name().to_owned();
+        let revision = sync.revision.clone();
+        self.upload(
+            "Adjusting combat log sync…",
+            move |desk| {
+                desk.adjust_log(&name, &revision, time)?;
+                Ok(Uploaded::Synced)
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn detach_sync_log(&mut self, cx: &mut Context<Self>) {
+        if self.ingest.busy() {
+            return;
+        }
+        let Some(review) = &self.current else { return };
+        let Some(sync) = &review.recording.sync else { return };
+        let name = review.recording.part.name().to_owned();
+        let revision = sync.revision.clone();
+        self.upload(
+            "Detaching combat log…",
+            move |desk| {
+                desk.detach_log(&name, &revision)?;
+                Ok(Uploaded::Synced)
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn paused_sync_time(&self, part: &Part) -> Option<f64> {
         let review = self.current.as_ref()?;
         let recording = &review.recording;
         let frame = review.frame.as_ref()?;
         (recording.part == *part
             && recording.imported
-            && !recording.synced
             && review.error.is_none()
             && frame.paused
             && frame.position == review.position()
             && frame.position < recording.duration
             && !self.notice.saving())
         .then_some(frame.position)
+    }
+
+    fn sync_time(&self, part: &Part) -> Option<f64> {
+        let review = self.current.as_ref()?;
+        (!review.recording.synced()).then(|| self.paused_sync_time(part)).flatten()
     }
 
     fn match_event(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -196,7 +241,8 @@ impl Clipper {
                 if self.tab != Tab::Clip {
                     return None;
                 }
-                if self.current.as_ref().is_none_or(|r| r.recording.part != log.part || r.recording.synced) {
+                if self.current.as_ref().is_none_or(|r| r.recording.part != log.part || r.recording.synced())
+                {
                     return Some(
                         panel.child("Recording changed. Choose the log again.").child(close("Dismiss")),
                     );

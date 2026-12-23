@@ -342,9 +342,7 @@ impl Clipper {
         let action =
             if self.browser.extending { "Add to current montage  →" } else { "Open in Studio  →" };
         if !picks.is_empty() {
-            if self.library.projects.iter().any(|p| p.format == "montage")
-                || self.studio.read(cx).active().is_some()
-            {
+            if !self.library.projects.is_empty() || self.studio.read(cx).active().is_some() {
                 top = top.child(
                     secondary(command("append", "Add to project", cx, |app, cx| {
                         app.shelf(Shelf::Destination, cx)

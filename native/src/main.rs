@@ -109,7 +109,7 @@ struct Review {
     game: Rc<GameTimeline>,
     thumbnails: Vec<f64>,
     moments_error: Option<String>,
-    filter: Option<&'static str>,
+    filter: Option<String>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
     draft: Draft,
@@ -176,7 +176,7 @@ impl Review {
 
     fn visible_moments(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         (0..self.game.moments.len())
-            .filter(|&i| self.filter.is_none_or(|kind| self.game.moments[i].kind == kind))
+            .filter(|&i| self.filter.as_deref().is_none_or(|kind| self.game.moments[i].kind == kind))
     }
 
     fn moment(&mut self, index: usize, clip: bool) {
@@ -203,7 +203,7 @@ impl Review {
             self.player.send(Command::Toggle);
         }
         self.selected = Some(index);
-        if self.filter.is_some_and(|kind| self.game.moments[index].kind != kind) {
+        if self.filter.as_deref().is_some_and(|kind| self.game.moments[index].kind != kind) {
             self.filter = None;
         }
         let row = self.visible_moments().take_while(|&i| i < index).count();
@@ -346,6 +346,16 @@ impl Clipper {
     }
 
     fn open(&mut self, index: usize, cut: Option<Marks>, cx: &mut Context<Self>) {
+        self.open_with_view(index, cut, None, cx);
+    }
+
+    fn open_with_view(
+        &mut self,
+        index: usize,
+        cut: Option<Marks>,
+        zoom: Option<View>,
+        cx: &mut Context<Self>,
+    ) {
         let recording = self.library.recordings[index].clone();
         if recording.duration <= 0. {
             return;
@@ -358,6 +368,9 @@ impl Clipper {
         {
             if let Some(marks) = cut {
                 review.draft.mark(marks);
+                if let Some(view) = zoom {
+                    review.set_view(view);
+                }
                 review.seek(marks.start().unwrap_or_default());
             }
             return;
@@ -367,7 +380,7 @@ impl Clipper {
         if let Some(marks) = cut {
             draft.mark(marks);
             draft.position = marks.start().unwrap_or_default();
-            draft.zoom = None;
+            draft.zoom = zoom.filter(|v| v.length < recording.duration);
         }
         let (player, updates) = player::open(self.desk.media(&recording.part), draft.position);
         let frames = cx.spawn(async move |this, cx| {
@@ -608,9 +621,110 @@ impl Clipper {
         cx.notify();
     }
 
+    pub(crate) fn unkeep(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.keeping.is_some() || self.notice.saving() {
+            return;
+        }
+        let desk = self.desk.clone();
+        let result = cx.background_spawn(async move { desk.unkeep(&name) });
+        self.keeping = Some(cx.spawn(async move |this, cx| {
+            let outcome = result.await;
+            let _ = this.update(cx, |app, cx| {
+                app.keeping = None;
+                if !app.notice.saving() {
+                    app.notice = Notice::Message(match outcome {
+                        Ok(()) => "Recording returned to automatic rotation".into(),
+                        Err(error) => format!("Could not unkeep recording. {error}"),
+                    });
+                }
+                app.refresh(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn remove_import(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.keeping.is_some() || self.notice.saving() {
+            return;
+        }
+        if self.current.as_ref().is_some_and(|r| r.recording.part.name() == name) {
+            self.park(cx);
+        }
+        self.parked.retain(|part, _| part.name() != name);
+        let desk = self.desk.clone();
+        let result = cx.background_spawn(async move { desk.remove_import(&name) });
+        self.keeping = Some(cx.spawn(async move |this, cx| {
+            let outcome = result.await;
+            let _ = this.update(cx, |app, cx| {
+                app.keeping = None;
+                if !app.notice.saving() {
+                    app.notice = Notice::Message(match outcome {
+                        Ok(()) => "Imported recording removed".into(),
+                        Err(error) => format!("Could not remove import. {error}"),
+                    });
+                }
+                app.refresh(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn tag_live(&mut self, cx: &mut Context<Self>) {
+        let desk = self.desk.clone();
+        let request = cx.background_spawn(async move { desk.tag_live() });
+        cx.spawn(async move |this, cx| {
+            let outcome = request.await;
+            let _ = this.update(cx, |app, cx| {
+                if !app.notice.saving() {
+                    app.notice = Notice::Message(match outcome {
+                        Ok(count) => format!("Tagged live moment ({count} this session)"),
+                        Err(error) => format!("Could not tag moment. {error}"),
+                    });
+                }
+                app.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn split_live(&mut self, cx: &mut Context<Self>) {
+        let desk = self.desk.clone();
+        let request = cx.background_spawn(async move { desk.split_live() });
+        cx.spawn(async move |this, cx| {
+            let outcome = request.await;
+            let _ = this.update(cx, |app, cx| {
+                if !app.notice.saving() {
+                    app.notice = Notice::Message(match outcome {
+                        Ok(part) => format!("Part {} started", part + 1),
+                        Err(error) => format!("Could not split recording. {error}"),
+                    });
+                }
+                app.refresh(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn act(&mut self, action: Action, cx: &mut Context<Self>) {
         match action {
             Action::Keep => return self.keep(cx),
+            Action::Unkeep => {
+                if let Some(name) = self
+                    .current
+                    .as_ref()
+                    .filter(|r| r.recording.kept)
+                    .map(|r| r.recording.part.name().to_owned())
+                {
+                    self.unkeep(name, cx);
+                }
+                return;
+            }
+            Action::TagLive => return self.tag_live(cx),
+            Action::SplitLive => return self.split_live(cx),
             Action::Refresh => return self.refresh(cx),
             Action::Export => return self.export(cx),
             Action::Preview => return self.preview(cx),
@@ -664,7 +778,14 @@ impl Clipper {
                     r.moment(i, false);
                 }
             }
-            Action::Keep | Action::Refresh | Action::Export | Action::Preview | Action::ShowInFolder => {
+            Action::Keep
+            | Action::Unkeep
+            | Action::TagLive
+            | Action::SplitLive
+            | Action::Refresh
+            | Action::Export
+            | Action::Preview
+            | Action::ShowInFolder => {
                 unreachable!()
             }
         }
@@ -684,6 +805,9 @@ enum Action {
     Zoom,
     Clear,
     Keep,
+    Unkeep,
+    TagLive,
+    SplitLive,
     Return,
     MarkMoment,
     Undo,

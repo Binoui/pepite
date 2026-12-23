@@ -1,7 +1,7 @@
 use crate::{
     Clipper, Notice, Tab,
-    cut::Marks,
-    desk::{Clip, GameTimeline, Part, Project},
+    cut::{Marks, View},
+    desk::{Clip, FindAction, FindQuery, GameTimeline, Part, Play, Project},
     montage::MAX_CUTS,
     player::{self, Command, Frame, Player},
     studio::{Event, Target},
@@ -9,13 +9,112 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
+pub const FIND_PAGE_SIZE: usize = 25;
+
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub enum Shelf {
     #[default]
     Saved,
     Recordings,
     Projects,
+    Find,
     Destination,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindField {
+    Zone,
+    Opponent,
+    Spell,
+    Boss,
+    Date,
+}
+
+impl FindField {
+    pub const ALL: [Self; 5] = [Self::Zone, Self::Opponent, Self::Spell, Self::Boss, Self::Date];
+
+    pub fn visible(self, action: FindAction) -> bool {
+        match self {
+            Self::Opponent => action.allows_opponent(),
+            Self::Spell => action.allows_spell(),
+            Self::Zone | Self::Boss | Self::Date => true,
+        }
+    }
+
+    pub fn label(self, action: FindAction) -> &'static str {
+        match self {
+            Self::Zone => "Zone",
+            Self::Opponent => "Opponent",
+            Self::Spell if action == FindAction::Flag => "Item or spell",
+            Self::Spell if action == FindAction::Interrupt => "Interrupted spell",
+            Self::Spell => "Spell or item",
+            Self::Boss => "Boss",
+            Self::Date => "Date",
+        }
+    }
+
+    pub fn placeholder(self, action: FindAction) -> &'static str {
+        match self {
+            Self::Zone => "Arathi Basin, WSG…",
+            Self::Opponent => "Player name",
+            Self::Spell if action == FindAction::Flag => "Skull, Rocket Boots…",
+            Self::Spell if action == FindAction::Interrupt => "Holy Light, Polymorph…",
+            Self::Spell => "Pyroblast, Skull…",
+            Self::Boss => "Encounter name",
+            Self::Date => "YYYY-MM-DD",
+        }
+    }
+
+    pub fn step(self, action: FindAction, back: bool) -> Self {
+        let visible: Vec<_> = Self::ALL.into_iter().filter(|f| f.visible(action)).collect();
+        let pos = visible.iter().position(|&f| f == self).unwrap_or(0);
+        let next = if back { (pos + visible.len() - 1) % visible.len() } else { (pos + 1) % visible.len() };
+        visible[next]
+    }
+}
+
+#[derive(Default)]
+pub struct Finder {
+    pub query: FindQuery,
+    pub focus: Option<FindField>,
+    pub results: Vec<Play>,
+    pub more: bool,
+    pub searched: bool,
+    pub error: Option<String>,
+    pub loading: Option<Task<()>>,
+    pub list: UniformListScrollHandle,
+    pub sources: String,
+}
+
+impl Finder {
+    pub fn field_mut(&mut self, field: FindField) -> &mut String {
+        match field {
+            FindField::Zone => &mut self.query.zone,
+            FindField::Opponent => &mut self.query.opponent,
+            FindField::Spell => &mut self.query.spell,
+            FindField::Boss => &mut self.query.boss,
+            FindField::Date => &mut self.query.date,
+        }
+    }
+
+    pub fn field(&self, field: FindField) -> &str {
+        match field {
+            FindField::Zone => &self.query.zone,
+            FindField::Opponent => &self.query.opponent,
+            FindField::Spell => &self.query.spell,
+            FindField::Boss => &self.query.boss,
+            FindField::Date => &self.query.date,
+        }
+    }
+
+    pub fn invalidate(&mut self) {
+        self.loading = None;
+        self.searched = false;
+        self.results.clear();
+        self.more = false;
+        self.error = None;
+        self.query.offset = 0;
+    }
 }
 
 #[derive(Default)]
@@ -27,6 +126,7 @@ pub struct Browser {
     pub latest: Option<Latest>,
     pub query: String,
     pub searching: bool,
+    pub finder: Finder,
     pub preview: Option<Preview>,
     pub picks: Vec<String>,
     pub extending: bool,
@@ -182,6 +282,7 @@ impl Clipper {
         self.browser.pause();
         self.browser.shelf = shelf;
         self.browser.searching = false;
+        self.browser.finder.focus = None;
         self.browser.query.clear();
         self.browser.list = Default::default();
         self.visit(Tab::Library, cx);
@@ -202,10 +303,6 @@ impl Clipper {
     }
 
     pub fn project(&mut self, project: Project, cx: &mut Context<Self>) {
-        if project.format != "montage" {
-            cx.open_url(&self.desk.project_url(&project));
-            return;
-        }
         let files =
             if self.browser.shelf == Shelf::Destination { self.browser.picks.clone() } else { vec![] };
         self.compose(Target::Existing(project), files, cx);
@@ -265,6 +362,107 @@ impl Clipper {
         cx.notify();
     }
 
+    pub fn finder_sources(&self) -> String {
+        use std::fmt::Write;
+        let mut out = String::new();
+        for r in &self.library.recordings {
+            if r.game_id != "wow" {
+                continue;
+            }
+            let _ = write!(
+                out,
+                "{}:{}:{}:{};",
+                r.part.name(),
+                r.part.index,
+                r.sync_revision().unwrap_or(""),
+                if r.live { 0 } else { r.duration.to_bits() }
+            );
+        }
+        out
+    }
+
+    pub fn set_find_action(&mut self, action: FindAction, cx: &mut Context<Self>) {
+        if self.browser.finder.query.action != action {
+            self.browser.finder.query.action = action;
+            if self.browser.finder.focus.is_some_and(|f| !f.visible(action)) {
+                self.browser.finder.focus = None;
+            }
+            self.browser.finder.invalidate();
+            cx.notify();
+        }
+    }
+
+    pub fn clear_find(&mut self, cx: &mut Context<Self>) {
+        self.browser.finder.query = FindQuery::default();
+        self.browser.finder.focus = None;
+        self.browser.finder.invalidate();
+        cx.notify();
+    }
+
+    pub fn run_find(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.browser.finder.query.offset = offset;
+        self.browser.finder.error = None;
+        self.browser.finder.results.clear();
+        self.browser.finder.more = false;
+        self.browser.finder.list = Default::default();
+        let query = self.browser.finder.query.clone();
+        let sources = self.finder_sources();
+        self.browser.finder.sources = sources.clone();
+        let desk = self.desk.clone();
+        let request = cx.background_spawn(async move { desk.find(&query) });
+        self.browser.finder.loading = Some(cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |app, cx| {
+                app.browser.finder.loading = None;
+                app.browser.finder.searched = true;
+                app.browser.finder.sources = sources;
+                match result {
+                    Ok(page) => {
+                        app.browser.finder.results = page.results;
+                        app.browser.finder.more = page.more;
+                        app.browser.finder.error = None;
+                    }
+                    Err(err) => {
+                        app.browser.finder.results.clear();
+                        app.browser.finder.more = false;
+                        app.browser.finder.error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub fn open_play(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(play) = self.browser.finder.results.get(index).cloned() else { return };
+        let part = play.source();
+        let Some(rec_index) = self.library.recordings.iter().position(|r| r.part == part) else {
+            self.notice = Notice::Message("That recording is no longer available. Search again.".into());
+            self.refresh(cx);
+            cx.notify();
+            return;
+        };
+        let recording = &self.library.recordings[rec_index];
+        if recording.sync_revision() != play.revision.as_deref() || recording.duration < 0.5 {
+            self.notice =
+                Notice::Message("That recording changed. Search again to refresh the matches.".into());
+            self.refresh(cx);
+            cx.notify();
+            return;
+        }
+        let duration = recording.duration;
+        let start = play.start.clamp(0., duration);
+        let end = play.end.clamp(0., duration);
+        let marks = Marks::between(start, end);
+        let cut = marks.cut().map(|_| marks);
+        let pad_start = (start - 5.).max(0.);
+        let pad_end = (end + 5.).min(duration);
+        let span = (pad_end - pad_start).max(View::MIN_LENGTH);
+        let zoom = (span < duration).then(|| View::around((pad_start + pad_end) / 2., span, duration));
+        self.open_with_view(rec_index, cut, zoom, cx);
+    }
+
     pub fn filtered_clips(&self) -> Vec<usize> {
         let query = self.browser.query.trim().to_lowercase();
         self.library
@@ -286,6 +484,13 @@ impl Clipper {
         self.browser.picks.retain(|file| clips.iter().any(|clip| &clip.file == file));
         if self.browser.picks.is_empty() && self.browser.shelf == Shelf::Destination {
             self.browser.shelf = Shelf::Saved;
+        }
+        if self.tab == Tab::Library && self.browser.shelf == Shelf::Find {
+            let sources = self.finder_sources();
+            if self.browser.finder.searched && self.browser.finder.sources != sources {
+                self.run_find(self.browser.finder.query.offset, cx);
+            }
+            return;
         }
         if self.tab == Tab::Library && self.browser.shelf == Shelf::Recordings && !self.browser.recording_list
         {
