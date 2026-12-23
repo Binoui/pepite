@@ -1,19 +1,67 @@
 mod cut;
 mod desk;
+mod ingest;
+mod library;
 mod montage;
 mod player;
 mod studio;
 mod ui;
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use cut::{Drag, Marks, View};
-use desk::{Desk, GameTimeline, Library, Mode, Recording, Selection};
+use desk::{Desk, GameTimeline, Library, Mode, Part, Recording, Selection};
 use gpui::{prelude::*, *};
+use library::{Browser, Shelf};
 use player::{Command, Frame, Player};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Library,
+    Clip,
+    Studio,
+}
+
+impl Tab {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Library => "Pépite · Library",
+            Self::Clip => "Pépite · Clip",
+            Self::Studio => "Pépite · Studio",
+        }
+    }
+}
+
+impl EventEmitter<Tab> for Clipper {}
+
+#[derive(Default)]
+struct Draft {
+    position: f64,
+    marks: Marks,
+    previous: Vec<Marks>,
+    zoom: Option<View>,
+    title: String,
+}
+
+impl Draft {
+    fn mark(&mut self, marks: Marks) {
+        if self.marks != marks {
+            self.previous.push(self.marks);
+            self.marks = marks;
+        }
+    }
+}
+
 struct Clipper {
-    studio: Option<Entity<studio::Studio>>,
+    tab: Tab,
+    studio: Entity<studio::Studio>,
+    browser: Browser,
+    ingest: ingest::Ingest,
+    parked: HashMap<Part, Draft>,
+    pending_import: Option<Part>,
+    close_warning: Option<&'static str>,
+    naming: bool,
+    keeping: Option<Task<()>>,
     focus: FocusHandle,
     desk: Desk,
     library: Library,
@@ -59,12 +107,12 @@ struct Review {
     frame: Option<Frame>,
     error: Option<String>,
     game: Rc<GameTimeline>,
+    thumbnails: Vec<f64>,
     moments_error: Option<String>,
+    filter: Option<&'static str>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
-    marks: Marks,
-    previous: Vec<Marks>,
-    zoom: Option<View>,
+    draft: Draft,
     _frames: Task<()>,
     timeline: Option<Task<()>>,
     probe: Option<Task<()>>,
@@ -73,7 +121,7 @@ struct Review {
 
 impl Review {
     fn selection(&self, mode: Mode) -> Option<Selection> {
-        Some(Selection { part: self.recording.part.clone(), cut: self.marks.cut()?, mode })
+        Some(Selection { part: self.recording.part.clone(), cut: self.draft.marks.cut()?, mode })
     }
 
     fn cancel_probe(&mut self) {
@@ -82,15 +130,15 @@ impl Review {
     }
 
     fn view(&self) -> View {
-        self.zoom.unwrap_or(View { start: 0., length: self.recording.duration })
+        self.draft.zoom.unwrap_or(View { start: 0., length: self.recording.duration })
     }
 
     fn set_view(&mut self, view: View) {
-        self.zoom = (view.length < self.recording.duration).then_some(view);
+        self.draft.zoom = (view.length < self.recording.duration).then_some(view);
     }
 
     fn reveal(&mut self, time: f64) {
-        if let Some(view) = self.zoom
+        if let Some(view) = self.draft.zoom
             && !view.contains(time)
         {
             self.set_view(View::around(time, view.length, self.recording.duration));
@@ -98,7 +146,10 @@ impl Review {
     }
 
     fn position(&self) -> f64 {
-        self.frame.as_ref().map_or(0., |f| self.player.position(f)).clamp(0., self.recording.duration)
+        self.frame
+            .as_ref()
+            .map_or(self.draft.position, |f| self.player.position(f))
+            .clamp(0., self.recording.duration)
     }
 
     fn seek(&mut self, time: f64) {
@@ -113,25 +164,19 @@ impl Review {
         self.player.send(Command::Preview { start, end });
     }
 
-    fn mark(&mut self, marks: Marks) {
-        if self.marks != marks {
-            self.previous.push(self.marks);
-            self.marks = marks;
+    fn neighbor(&self, back: bool) -> Option<usize> {
+        let at = self.position();
+        let mut visible = self.visible_moments();
+        if back {
+            visible.rfind(|&i| self.selected.map_or(self.game.moments[i].t < at, |n| i < n))
+        } else {
+            visible.find(|&i| self.selected.map_or(self.game.moments[i].t > at, |n| i > n))
         }
     }
 
-    fn neighbor(&self, back: bool) -> Option<usize> {
-        let moments = &self.game.moments;
-        let at = self.position();
-        match (self.selected, back) {
-            (Some(i), true) => i.checked_sub(1),
-            (Some(i), false) => (i + 1 < moments.len()).then_some(i + 1),
-            (None, true) => moments.partition_point(|m| m.t < at).checked_sub(1),
-            (None, false) => {
-                let i = moments.partition_point(|m| m.t <= at);
-                (i < moments.len()).then_some(i)
-            }
-        }
+    fn visible_moments(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        (0..self.game.moments.len())
+            .filter(|&i| self.filter.is_none_or(|kind| self.game.moments[i].kind == kind))
     }
 
     fn moment(&mut self, index: usize, clip: bool) {
@@ -139,17 +184,17 @@ impl Review {
         let duration = self.recording.duration;
         if clip {
             let marks = event.marks(duration);
-            self.mark(marks);
+            self.draft.mark(marks);
             let start = marks.start().unwrap_or_default();
-            if duration > 120. || self.zoom.is_some() {
+            if duration > 120. || self.draft.zoom.is_some() {
                 let middle = marks.cut().map_or(start, |c| start + c.length() / 2.);
                 self.set_view(View::around(middle, 60., duration));
             }
             self.seek(start);
         } else {
             let time = event.lead_in().min(duration);
-            if self.marks.cut().is_none() {
-                if self.zoom.is_none() && duration > 120. {
+            if self.draft.marks.cut().is_none() {
+                if self.draft.zoom.is_none() && duration > 120. {
                     self.set_view(View::around(time, 60., duration));
                 }
                 self.reveal(time);
@@ -158,7 +203,11 @@ impl Review {
             self.player.send(Command::Toggle);
         }
         self.selected = Some(index);
-        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        if self.filter.is_some_and(|kind| self.game.moments[index].kind != kind) {
+            self.filter = None;
+        }
+        let row = self.visible_moments().take_while(|&i| i < index).count();
+        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
     }
 }
 
@@ -166,10 +215,21 @@ impl Clipper {
     fn new(port: u16, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let desk = Desk::new(port);
+        let studio = cx.new(|_| studio::Studio::new(desk.clone()));
+        cx.subscribe(&studio, |app, _, event, cx| app.studio_event(event, cx)).detach();
         let mut app = Self {
-            studio: None,
+            tab: Tab::Library,
+            browser: Browser::default(),
+            ingest: Default::default(),
+            studio,
+            parked: HashMap::new(),
+            pending_import: None,
+            close_warning: None,
+            naming: false,
+            keeping: None,
             focus,
-            desk: Desk::new(port),
+            desk,
             library: Library::default(),
             current: None,
             refreshing: None,
@@ -188,11 +248,7 @@ impl Clipper {
         .detach();
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            owner
-                .read_with(cx, |app, _| app.studio.clone())
-                .ok()
-                .flatten()
-                .is_none_or(|studio| studio.update(cx, |s, cx| s.can_close(cx)))
+            owner.update(cx, |app, cx| app.can_close(cx)).unwrap_or(true)
         });
         app.refresh(cx);
         cx.spawn(async move |this, cx| {
@@ -200,11 +256,9 @@ impl Clipper {
                 cx.background_executor().timer(Duration::from_secs(6)).await;
                 if this
                     .update(cx, |app, cx| {
-                        if app.studio.is_some() {
-                            return;
-                        }
-                        if app.current.as_ref().is_some_and(|r| r.recording.live)
-                            || app.current.is_none() && app.error.is_none()
+                        if app.tab != Tab::Studio
+                            && (app.current.as_ref().is_some_and(|r| r.recording.live)
+                                || app.tab == Tab::Library && app.error.is_none())
                         {
                             app.refresh(cx);
                         }
@@ -240,29 +294,82 @@ impl Clipper {
     }
 
     fn set_library(&mut self, library: Library, cx: &mut Context<Self>) {
+        let first = !self.browser.loaded;
         self.library = library;
         self.error = None;
+        self.browser.loaded = true;
+        if first && self.library.clips.is_empty() && !self.library.recordings.is_empty() {
+            self.browser.shelf = Shelf::Recordings;
+        }
         let recordings = &self.library.recordings;
-        if let Some(review) = &mut self.current
-            && let Some(row) = recordings.iter().find(|row| row.part == review.recording.part)
-        {
-            review.recording = row.clone();
-            self.load_timeline(cx);
-        } else {
-            self.open(recordings.iter().position(|r| r.duration > 0.), cx);
+        if let Some(review) = &mut self.current {
+            if let Some(row) = recordings.iter().find(|row| row.part == review.recording.part) {
+                let live = review.recording.live;
+                review.recording = row.clone();
+                if live || self.tab == Tab::Clip {
+                    self.load_timeline(cx);
+                }
+            } else {
+                self.park(cx);
+            }
+        }
+        if let Some(part) = self.pending_import.take() {
+            if let Some(i) = self.library.recordings.iter().position(|row| row.part == part) {
+                self.open(i, None, cx);
+            } else {
+                self.notice = Notice::Message("Imported recording unavailable. Refresh Library.".into());
+            }
+        } else if self.tab == Tab::Clip && self.current.is_none() {
+            self.resume_clip(cx);
+        }
+        self.reconcile(cx);
+    }
+
+    fn park(&mut self, cx: &mut Context<Self>) {
+        self.drag = None;
+        self.overview = Default::default();
+        if let Some(mut old) = self.current.take() {
+            old.draft.position = old.position();
+            self.parked.insert(old.recording.part, old.draft);
+            if let Some(frame) = old.frame {
+                cx.drop_image(frame.pixels, None);
+            }
         }
     }
 
-    fn open(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-        self.drag = None;
-        self.overview = Default::default();
-        if let Some(old) = self.current.take().and_then(|r| r.frame) {
-            cx.drop_image(old.pixels, None);
+    fn resume_clip(&mut self, cx: &mut Context<Self>) {
+        if self.current.is_none()
+            && let Some(i) = self.library.recordings.iter().position(|r| r.duration > 0.)
+        {
+            self.open(i, None, cx);
         }
-        let Some(index) = index else { return };
+    }
+
+    fn open(&mut self, index: usize, cut: Option<Marks>, cx: &mut Context<Self>) {
         let recording = self.library.recordings[index].clone();
-        let marks = if recording.live { Marks::Empty.mark_out(recording.duration) } else { Marks::Empty };
-        let (player, updates) = player::open(self.desk.media(&recording.part), marks.start().unwrap_or(0.));
+        if recording.duration <= 0. {
+            return;
+        }
+        self.visit(Tab::Clip, cx);
+        self.notice.clear();
+        if let Some(review) = &mut self.current
+            && review.recording.part == recording.part
+            && review.error.is_none()
+        {
+            if let Some(marks) = cut {
+                review.draft.mark(marks);
+                review.seek(marks.start().unwrap_or_default());
+            }
+            return;
+        }
+        self.park(cx);
+        let mut draft = self.parked.remove(&recording.part).unwrap_or_default();
+        if let Some(marks) = cut {
+            draft.mark(marks);
+            draft.position = marks.start().unwrap_or_default();
+            draft.zoom = None;
+        }
+        let (player, updates) = player::open(self.desk.media(&recording.part), draft.position);
         let frames = cx.spawn(async move |this, cx| {
             while let Ok(update) = updates.recv().await {
                 if this
@@ -273,8 +380,8 @@ impl Clipper {
                                 if !frame.paused
                                     && matches!(app.drag, None | Some(Gesture::Game { .. }))
                                     && review.frame.is_some()
-                                    && (review.selected.is_none() || review.marks.cut().is_none())
-                                    && review.zoom.is_some_and(|view| view.contains(review.position()))
+                                    && (review.selected.is_none() || review.draft.marks.cut().is_none())
+                                    && review.draft.zoom.is_some_and(|view| view.contains(review.position()))
                                 {
                                     review.reveal(review.player.position(&frame));
                                 }
@@ -301,12 +408,12 @@ impl Clipper {
             frame: None,
             error: None,
             game: Rc::default(),
+            thumbnails: Vec::new(),
             moments_error: None,
+            filter: None,
             selected: None,
             scroll: UniformListScrollHandle::new(),
-            marks,
-            previous: Vec::new(),
-            zoom: None,
+            draft,
             _frames: frames,
             timeline: None,
             probe: None,
@@ -323,12 +430,15 @@ impl Clipper {
         }
         let desk = self.desk.clone();
         let part = review.recording.part.clone();
-        let request = cx.background_spawn(async move { desk.timeline(&part) });
+        let request = cx.background_spawn(async move { (desk.timeline(&part), desk.thumbnail_times(&part)) });
         review.timeline = Some(cx.spawn(async move |this, cx| {
-            let result = request.await;
+            let (result, times) = request.await;
             let _ = this.update(cx, |app, cx| {
                 let Some(review) = &mut app.current else { return };
                 review.timeline = None;
+                if let Ok(times) = times {
+                    review.thumbnails = times;
+                }
                 match result {
                     Ok(game) => {
                         review.selected = review.selected.and_then(|i| {
@@ -419,15 +529,16 @@ impl Clipper {
             return;
         }
         review.cancel_probe();
-        if let Some(saved) = self.library.clips.iter().find(|clip| clip.matches(&selection)) {
+        let title = review.draft.title.trim().to_owned();
+        self.naming = false;
+        if let Some(saved) = self
+            .library
+            .clips
+            .iter()
+            .find(|clip| clip.matches(&selection) && (title.is_empty() || clip.title() == title))
+        {
             let text = format!("Already saved as {}", saved.file);
-            if let Notice::Saved { file, message, .. } = &mut self.notice
-                && *file == saved.file
-            {
-                *message = text;
-            } else {
-                self.notice = Notice::Message(text);
-            }
+            self.notice = Notice::Saved { file: saved.file.clone(), message: text, showing: None };
             cx.notify();
             return;
         }
@@ -435,7 +546,7 @@ impl Clipper {
         review.player.send(Command::Pause);
         self.notice = Notice::Saving;
         let desk = self.desk.clone();
-        let save = cx.background_spawn(async move { desk.export(&selection) });
+        let save = cx.background_spawn(async move { desk.export(&selection, &title) });
         cx.spawn(async move |this, cx| {
             let result = save.await;
             let _ = this.update(cx, |app, cx| {
@@ -447,7 +558,18 @@ impl Clipper {
                             if clip.event_count().is_none() { " (game events unavailable)" } else { "" }
                         );
                         app.notice = Notice::Saved { file: clip.file.clone(), message, showing: None };
+                        if app.library.clips.is_empty()
+                            && app.browser.shelf == Shelf::Recordings
+                            && app.tab == Tab::Clip
+                        {
+                            app.browser.shelf = Shelf::Saved;
+                            app.browser.query.clear();
+                        }
                         app.library.clips.insert(0, clip);
+                        app.reconcile(cx);
+                        if app.pending_import.is_some() {
+                            app.refresh(cx);
+                        }
                     }
                     Err(e) => {
                         app.notice = Notice::Message(format!("Export failed. {e}"));
@@ -461,8 +583,34 @@ impl Clipper {
         cx.notify();
     }
 
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        let Some(review) = &self.current else { return };
+        if !review.recording.can_keep() || self.keeping.is_some() || self.notice.saving() {
+            return;
+        }
+        let Some(selection) = review.selection(self.mode) else { return };
+        let desk = self.desk.clone();
+        let result = cx.background_spawn(async move { desk.keep(&selection) });
+        self.keeping = Some(cx.spawn(async move |this, cx| {
+            let kept = result.await;
+            let _ = this.update(cx, |app, cx| {
+                app.keeping = None;
+                if !app.notice.saving() {
+                    app.notice = Notice::Message(match kept {
+                        Ok(()) => "Range protected in Recordings".into(),
+                        Err(error) => format!("Could not keep this range. {error}"),
+                    });
+                }
+                app.refresh(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn act(&mut self, action: Action, cx: &mut Context<Self>) {
         match action {
+            Action::Keep => return self.keep(cx),
             Action::Refresh => return self.refresh(cx),
             Action::Export => return self.export(cx),
             Action::Preview => return self.preview(cx),
@@ -480,33 +628,45 @@ impl Clipper {
             Action::Toggle => r.player.send(Command::Toggle),
             Action::Step(delta) => r.seek(at + delta),
             Action::Seek(t) => r.seek(t),
-            Action::MarkIn => r.mark(r.marks.mark_in(at, duration)),
-            Action::MarkOut => r.mark(r.marks.mark_out(at)),
-            Action::Last30 => r.mark(Marks::Empty.mark_out(at)),
+            Action::MarkIn => r.draft.mark(r.draft.marks.mark_in(at, duration)),
+            Action::MarkOut => r.draft.mark(r.draft.marks.mark_out(at)),
+            Action::Last30 => r.draft.mark(Marks::Empty.mark_out(at)),
             Action::Zoom => {
-                if r.zoom.is_some() {
-                    r.zoom = None;
+                if r.draft.zoom.is_some() {
+                    r.draft.zoom = None;
                 } else {
                     r.set_view(View::around(at, 60., duration));
                 }
             }
             Action::Clear => {
                 r.selected = None;
-                r.mark(Marks::Empty);
+                r.draft.mark(Marks::Empty);
             }
             Action::Undo => {
-                if let Some(old) = r.previous.pop() {
-                    r.marks = old;
+                if let Some(old) = r.draft.previous.pop() {
+                    r.draft.marks = old;
                 }
             }
             Action::ChooseMode(mode) => self.mode = mode,
+            Action::Return => {
+                if let Some(t) = r.draft.marks.start() {
+                    r.seek(t);
+                }
+            }
+            Action::MarkMoment => {
+                if let Some(index) = r.selected {
+                    r.moment(index, true);
+                }
+            }
             Action::Jump(index, clip) => r.moment(index, clip),
             Action::Next(back) => {
                 if let Some(i) = r.neighbor(back) {
                     r.moment(i, false);
                 }
             }
-            Action::Refresh | Action::Export | Action::Preview | Action::ShowInFolder => unreachable!(),
+            Action::Keep | Action::Refresh | Action::Export | Action::Preview | Action::ShowInFolder => {
+                unreachable!()
+            }
         }
         self.notice.clear();
         cx.notify();
@@ -523,6 +683,9 @@ enum Action {
     Last30,
     Zoom,
     Clear,
+    Keep,
+    Return,
+    MarkMoment,
     Undo,
     ChooseMode(Mode),
     Preview,
@@ -554,8 +717,10 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             },
             move |window, cx| {
-                window.set_window_title("Pépite · Clipper");
-                cx.new(|cx| Clipper::new(port, window, cx))
+                let app = cx.new(|cx| Clipper::new(port, window, cx));
+                window.set_window_title(Tab::Library.title());
+                window.subscribe(&app, cx, |_, tab, window, _| window.set_window_title(tab.title())).detach();
+                app
             },
         )
         .detach_and_log_err(cx);

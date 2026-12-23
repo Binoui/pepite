@@ -16,6 +16,7 @@ pub enum Command {
 pub struct Frame {
     pub pixels: Arc<RenderImage>,
     pub position: f64,
+    pub duration: Option<f64>,
     pub paused: bool,
     seek_id: u64,
 }
@@ -63,6 +64,7 @@ pub fn open(url: String, start: f64) -> (Player, Receiver<Result<Frame, String>>
 
 #[derive(Default)]
 struct Playback {
+    duration: Option<f64>,
     seek_id: u64,
     preview_end: Option<f64>,
     paused_seek: Option<f64>,
@@ -98,7 +100,13 @@ impl Playback {
 
     fn frame(&self, buffer: image::RgbaImage, reported: f64, paused: bool) -> Frame {
         let position = self.paused_seek.unwrap_or(reported);
-        Frame { pixels: into_render_image(buffer), position, paused, seek_id: self.seek_id }
+        Frame {
+            pixels: into_render_image(buffer),
+            position,
+            duration: self.duration,
+            paused,
+            seek_id: self.seek_id,
+        }
     }
 }
 
@@ -141,7 +149,10 @@ fn play(
         let mut restarted = false;
         while let Some(event) = mpv.poll_event() {
             match event {
-                Event::FileLoaded => loaded = true,
+                Event::FileLoaded => {
+                    loaded = true;
+                    playback.duration = mpv.get_property("duration").ok();
+                }
                 Event::PlaybackRestart => restarted = true,
                 Event::EndFile { error: Some(error), .. } => return Err(error),
                 Event::Shutdown => return Ok(()),

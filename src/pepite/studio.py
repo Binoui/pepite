@@ -125,7 +125,8 @@ class Studio:
 
     def save_montage(self, payload: dict) -> dict:
         cuts = montage.sequence(payload.get("sequence"))
-        fields = _fields(dict(title=payload.get("title"), format="montage", brief="", clips=montage.clip_names(cuts)))
+        fields = _fields(dict(title=payload.get("title"), format="montage",
+                              brief=payload.get("brief", ""), clips=montage.clip_names(cuts)))
         montage.check_ranges(cuts, montage.sources(self.inbox, fields["clips"]))
         return self._save(payload, {**fields, "sequence": cuts})
 
@@ -140,7 +141,8 @@ class Studio:
                 if "sequence" in fields:
                     if current["format"] != "montage":
                         raise ValueError("Choose a montage project.")
-                    fields["brief"] = current["brief"]
+                    if "brief" not in payload:
+                        fields["brief"] = current["brief"]
                 elif "sequence" in current:
                     if fields["clips"] != existing or fields["format"] != "montage":
                         raise ValueError("Edit this timeline in native Studio to keep its trims.")

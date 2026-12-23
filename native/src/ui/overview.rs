@@ -311,7 +311,7 @@ impl Clipper {
         let duration = review.recording.duration;
         let rows = self.overview.summary(&game);
         let activity = !game.activity.is_empty();
-        let height = rows.height() + if activity { COMBAT } else { 0. };
+        let height = (rows.height() + if activity { COMBAT } else { 0. }).max(ROW);
         let view = self.overview.view(duration);
         let zoomed = view.length < duration;
         let hover = self.overview.hit(review, window.mouse_position(), window);
@@ -375,7 +375,7 @@ impl Clipper {
         let mut labels = div().flex().flex_col().w(px(GUTTER)).flex_none();
         let lane = |text, ink| label(text).text_color(rgb(ink)).h(px(ROW)).line_height(px(ROW));
         if rows.kills > 0 {
-            labels = labels.child(lane(format!("Kills   {}", rows.kills), GOLD));
+            labels = labels.child(lane(format!("Kills   {}", rows.kills), LIGHT));
         }
         if rows.others > 0 {
             labels = labels.child(lane(format!("Events  {}", rows.others), MUTED));
@@ -385,7 +385,8 @@ impl Clipper {
                 labels.child(lane("Dealt + heal".to_owned(), OUT)).child(lane("Taken".to_owned(), TAKEN));
         }
         let position = review.position();
-        let trim = review.zoom;
+        let cut = review.draft.marks.cut();
+        let trim = review.draft.zoom;
         let cache = self.overview.plot.clone();
         let chart = canvas(
             |_, _, _| (),
@@ -428,6 +429,14 @@ impl Clipper {
                     paint_combat(scale, &plot.columns, win);
                 }
                 plot.paint_markers(selected, hover, win, cx);
+                if let Some(cut) = cut
+                    && let Some((left, width)) = scale.span(cut.start(), cut.end())
+                {
+                    win.paint_quad(fill(
+                        Bounds::new(point(left, area.bottom() - px(3.)), size(width.max(px(2.)), px(3.))),
+                        rgb(GOLD),
+                    ));
+                }
                 if let Some(Hit::Time(t)) = hover {
                     win.paint_quad(fill(
                         Bounds::new(point(scale.x(t), area.top()), size(px(1.), area.size.height)),

@@ -84,8 +84,9 @@ Install the [native Clipper](#native-clipper) and FFmpeg with the `libx264` enco
 pepite desktop --sample
 ```
 
-Pépite generates a short video and a synthetic WoW combat log. Choose **Clip** beside
-the double kill. Press **P** to preview the cut and **Ctrl+Enter** to export it.
+Pépite generates a short video and a synthetic WoW combat log. Press **Ctrl+2** to
+open **Clip**, then choose **Clip** beside the double kill. Press **P** to preview
+the cut and **Ctrl+Enter** to export it.
 The MP4 and JSON stay in the `sample` folder under your export folder, normally
 `~/Videos/pepite/sample`. Run the sample command again to see those clips in its Library.
 Closing the window removes the temporary recording and log. The sample uses its own
@@ -215,9 +216,34 @@ PATH="$PWD/native/target/release:$PATH" uv run pepite desktop
 If the current service is already running,
 open `native/target/release/pepite-desktop` directly with the same `PEPITE_PORT`.
 To keep the binary on your path, run `(cd native && cargo install --locked --path .)`
-and include Cargo's bin directory in `PATH`. **Alt+F10** still opens the web Clipper.
+and include Cargo's bin directory in `PATH`.
 
-Select a recording part. **Game timeline** starts with the whole part in view.
+### Library
+
+The desktop app opens on **Saved clips**. Use **↑** and **↓** to browse, **Space** to play
+or pause and **Ctrl+F** to search. Click **+** or press **A** to add the current clip to
+the montage. Previewing a different clip leaves the numbered order alone. Drag the shots
+in the strip to reorder them, then choose **Open in Studio** or press **Enter**.
+
+Use **Ctrl+1** for Library, **Ctrl+2** for Clip and **Ctrl+3** for Studio. Switching modes
+pauses playback. Your picks, unfinished trims and undo history stay in memory while the
+window is open. If you quit with picks or unexported cuts, Pépite asks before discarding
+them. Save a Studio project to continue it another day.
+
+### Clip
+
+If you have recordings but no saved clips, Library opens on **Recordings**. Select
+a part or use **Import** (**Ctrl+I**) to copy an MP4 or MKV. You can also drop the file
+into the window. To add a WoW log to an import, pause on a recognizable event, choose
+**Sync WoW log** (**Ctrl+G**) and click the matching event. Open the web editor to
+[adjust an existing sync](#match-a-wow-combat-log-to-a-recording).
+
+Opening a live recording leaves it unmarked. **Last 30s** in Library marks the end
+of the latest recording. **Alt+F10** does the same
+when the desktop window receives the shortcut. A system-wide **Alt+F10** binding can
+still open the web Clipper.
+
+**Game timeline** starts with the whole part in view.
 Turn the wheel to zoom at the pointer. To keep a marker in place as you zoom,
 point at it first. **Zoom to playhead** shows up to a minute around playback.
 Drag the chart or its time labels to pan.
@@ -229,14 +255,17 @@ Click a marker to watch the lead-in. Click elsewhere on the game timeline to see
 The shaded box shows which part of the recording the video ruler covers.
 For WoW, the green bars show damage dealt and healing. The pink bars show damage taken.
 
-Use **Prev** and **Next** in **Moments** to visit each event, including events that share a marker.
-Your cut stays in place. Choose **Clip** beside a moment to select a new range.
+Use the arrows in **Moments** to visit each event, including events that share a marker.
+**Return to cut** takes you back to your trim. Choose **Clip** beside a moment or press
+**C** on the selected moment to mark a new range. **Keep range** protects footage from
+automatic cleanup. **Reopen cut** on a saved clip takes you back to its source if available.
 Drag the gold handles or press **I** and **O**. Choose **E** for Exact cut or **F** for
-Fast copy. Press **P** to preview and **Ctrl+Enter** to export. Press **S** to show the
-saved clip in its folder. The 960 × 540 preview uses software rendering. Both
+Fast copy. Press **P** to preview and **Ctrl+Enter** to export. Give the same cut a
+different name to save a second copy. Press **S** to show the saved clip in its
+folder. The 960 × 540 preview uses software rendering. Both
 [export modes](#choose-how-to-export) use the source resolution.
 
-Drag across the **Video** ruler to scrub. Turn the mouse wheel to zoom at the pointer.
+Drag across the **Video trim** ruler to scrub. Turn the mouse wheel to zoom at the pointer.
 When zoomed in, drag the time labels to pan without moving the playhead.
 You can also hold **Shift** and scroll or drag on the timeline.
 Press **Z** to show the whole recording.
@@ -249,15 +278,19 @@ to move ten. **N** and **Shift+N** jump between moments.
 
 ## Native Studio
 
-1. Click **Library** or press **Ctrl+2**. Select clips in playback order and click **Create montage**.
-   Studio opens the full MP4, including any footage before the marked start.
+1. From **Saved clips**, choose **Open in Studio** to start a montage or **Add to project**
+   to extend one. Studio opens each full MP4, including any footage before the marked start.
+   Use **Add clips** to return to Library and append shots to an open edit.
 2. Drag a cut along the timeline to move it. **Alt+←** and **Alt+→** move it one place.
    **Ctrl+D** duplicates it with independent trims. **Delete** removes it from the montage.
 3. Click the timeline to seek. Press **I** or **O** to trim the current cut at the playhead.
-   Drag either end of **Source trim** to bring footage back. **Ctrl+Z** undoes an edit.
+   Drag either handle under **Cut** to bring footage back. **Ctrl+Z** undoes an edit.
 4. Press **Home** then **Space** to watch the sequence. Click the title to rename it.
-   **Ctrl+S** saves. **Esc** saves and returns to Library, where you can reopen the montage.
-5. Press **Ctrl+Enter** to save and export. Use **Copy latest MP4 path** to locate the file.
+   **Ctrl+S** saves. From **Cut**, **Esc** saves and returns to Library. Reopen a saved
+   montage from **Projects**.
+5. To prepare editing instructions, type or paste them in **Brief**. Review the prompt
+   and copy it if needed. Pépite sends nothing from this panel. **Esc** returns to the cut.
+6. Press **Ctrl+Enter** to save and export. In **Versions**, open a render or copy its path.
 
 A montage has one track with up to 50 cuts of at least 0.1 seconds each. Originals stay intact.
 FFmpeg writes a new 1080p30 H.264 file with stereo AAC to `studio/<project-id>/renders/`
@@ -391,14 +424,19 @@ PEPITE_DESKTOP="$PWD/native/target/debug/pepite-desktop" uv run pytest -q
 
 ```
 native/src/
-  main.rs           window lifecycle, recording selection and commands
+  main.rs           window lifecycle, per-recording drafts and clip commands
+  library.rs        mode changes, playback, ordered picks and project selection
+  ingest.rs         file picker, drop handling and matching log events
   ui.rs             GPUI controls and video ruler
+  ui/library.rs     Library navigation, gallery and projects
+  ui/library/       saved clip review, montage picks and recording cards
   ui/overview.rs    game timeline, combat activity and moment markers
   cut.rs            in and out marks, trim handles and zoom
   desk.rs           the local service API and montage playback URLs
+  desk/ingest.rs    recording and combat log uploads
   montage.rs        ordered source ranges, selection and undo history
-  studio.rs         Library, Studio and preview state
-  studio/view.rs    GPUI catalog, timeline and trim controls
+  studio.rs         montage editing, project saves and sequence playback
+  studio/view.rs    GPUI sequence, trim controls, brief and versions
   player.rs         libmpv playback on a worker thread
 src/pepite/
   cli.py            the pepite command: hotkeys, autostart, the two services

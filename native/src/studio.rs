@@ -1,26 +1,55 @@
 mod view;
 use crate::{
-    Clipper,
-    desk::{Clip, Desk, Project},
+    desk::{Desk, Library, Project},
     montage::{Edit, MAX_CUTS, Timeline},
     player::{self, Command, Frame, Player},
 };
 use gpui::{prelude::*, *};
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
+
+pub enum Target {
+    New,
+    Active,
+    Existing(Project),
+}
+
+impl Target {
+    fn load(self, desk: &Desk, files: &[String]) -> anyhow::Result<(Option<Project>, Timeline)> {
+        let Self::Existing(mut project) = self else {
+            return Ok((None, desk.compose(files, None)?));
+        };
+        let mut timeline = desk.compose(&project.clips, Some(&project))?;
+        project.sequence.get_or_insert_with(|| timeline.cuts().to_vec());
+        if !files.is_empty() {
+            timeline.append(desk.compose(files, None)?)?;
+        }
+        Ok((Some(project), timeline))
+    }
+}
+
+pub enum Event {
+    Placed(Vec<String>),
+    Saved(Project),
+    Library,
+    AddClips,
+}
+
+impl EventEmitter<Event> for Studio {}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Inspector {
+    Cut,
+    Brief,
+    Versions,
+}
 
 pub struct Studio {
-    parent: WeakEntity<Clipper>,
-    focus: FocusHandle,
     desk: Desk,
-    inbox: std::path::PathBuf,
-    clips: Vec<Clip>,
-    projects: Vec<Project>,
-    posters: HashMap<String, Option<Arc<Image>>>,
-    picks: Vec<String>,
+    inbox: PathBuf,
+    inspector: Inspector,
     editor: Option<Editor>,
     busy: Option<&'static str>,
     message: String,
-    track: Rc<Cell<Bounds<Pixels>>>,
     trim: Rc<Cell<Bounds<Pixels>>>,
     drag: Option<Edit>,
     rename: Option<String>,
@@ -29,10 +58,15 @@ pub struct Studio {
 struct Editor {
     project: Option<Project>,
     title: String,
+    brief: String,
+    prompt: Option<String>,
     timeline: Timeline,
     playback: Option<Playback>,
     position: f64,
-    scroll: UniformListScrollHandle,
+    scroll: ScrollHandle,
+    posters: HashMap<String, Arc<Image>>,
+    titles: HashMap<String, String>,
+    loading: Option<Task<()>>,
     error: Option<String>,
 }
 
@@ -47,10 +81,30 @@ fn preview_position(cursor: f64, reported: f64, was_paused: bool, paused: bool) 
 }
 
 impl Editor {
+    fn new(project: Option<Project>, timeline: Timeline) -> Self {
+        let title = project.as_ref().map_or_else(|| "New montage".into(), |p| p.title.clone());
+        Self {
+            brief: project.as_ref().map(|p| p.brief.clone()).unwrap_or_default(),
+            prompt: None,
+            project,
+            title,
+            timeline,
+            playback: None,
+            position: 0.,
+            scroll: Default::default(),
+            posters: HashMap::new(),
+            titles: HashMap::new(),
+            loading: None,
+            error: None,
+        }
+    }
+
     fn dirty(&self) -> bool {
-        self.project
-            .as_ref()
-            .is_none_or(|p| p.title != self.title || p.sequence.as_deref() != Some(self.timeline.cuts()))
+        self.project.as_ref().is_none_or(|p| {
+            p.title != self.title
+                || p.brief != self.brief
+                || p.sequence.as_deref() != Some(self.timeline.cuts())
+        })
     }
 
     fn send(&mut self, command: Command) {
@@ -69,7 +123,7 @@ impl Editor {
         let i = self.timeline.locate(self.position);
         if i != self.timeline.selected() {
             self.timeline.select(i);
-            self.scroll.scroll_to_item(i, ScrollStrategy::Nearest);
+            self.scroll.scroll_to_item(i);
         }
     }
 
@@ -83,6 +137,8 @@ impl Editor {
 #[derive(Clone, Copy, PartialEq)]
 enum AfterSave {
     Stay,
+    Copy,
+    Brief,
     Library,
     Export,
 }
@@ -90,10 +146,10 @@ enum AfterSave {
 #[derive(Clone, Copy)]
 enum StudioAction {
     Back,
-    Pick(usize),
-    All,
-    Create,
-    Open(usize),
+    AddClips,
+    Inspect(Inspector),
+    ReviewPrompt,
+    CopyPrompt,
     Select(usize),
     Rename,
     Save,
@@ -106,53 +162,111 @@ enum StudioAction {
     Out,
     Discard,
     Copy,
-    CopyPath,
-    Refresh,
+    CopyPath(usize),
+    OpenVersion(usize),
 }
 
 impl Studio {
-    pub fn new(parent: WeakEntity<Clipper>, desk: Desk, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        let mut studio = Self {
-            parent,
-            focus,
+    pub fn new(desk: Desk) -> Self {
+        Self {
             desk,
-            inbox: Default::default(),
-            clips: vec![],
-            projects: vec![],
-            posters: HashMap::new(),
-            picks: vec![],
+            inbox: PathBuf::new(),
+            inspector: Inspector::Cut,
             editor: None,
             busy: None,
             message: String::new(),
-            track: Default::default(),
             trim: Default::default(),
             drag: None,
             rename: None,
-        };
-        studio.refresh(cx);
-        studio
+        }
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.busy = Some("Loading library…");
+    pub fn active(&self) -> Option<&str> {
+        self.editor.as_ref().map(|e| e.title.as_str())
+    }
+
+    pub fn editing(&self, project: &Project) -> bool {
+        self.editor.as_ref().and_then(|e| e.project.as_ref()).is_some_and(|p| p.id == project.id)
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy.is_some()
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn pause(&mut self, cx: &mut Context<Self>) {
+        self.finish_name();
+        self.drag = None;
+        if let Some(e) = &mut self.editor {
+            e.send(Command::Pause);
+        }
+        cx.notify();
+    }
+
+    pub fn compose(&mut self, target: Target, files: Vec<String>, library: &Library, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.pause(cx);
+        self.message.clear();
+        let target = match target {
+            Target::Existing(p) if self.editing(&p) => Target::Active,
+            target => target,
+        };
+        let append = matches!(target, Target::Active);
+        if append {
+            if self.editor.is_none() {
+                self.message = "Open a montage before adding clips.".into();
+                return;
+            }
+            if files.is_empty() {
+                return;
+            }
+        } else if self.editor.as_ref().is_some_and(Editor::dirty) {
+            self.message = "Save or discard this montage before opening another.".into();
+            return;
+        }
+        self.busy = Some("Reading clip durations…");
+        let inbox = library.inbox.clone();
+        let titles: HashMap<_, _> = library
+            .clips
+            .iter()
+            .filter(|c| {
+                files.contains(&c.file) || matches!(&target, Target::Existing(p) if p.clips.contains(&c.file))
+            })
+            .map(|c| (c.file.clone(), c.title()))
+            .collect();
         let desk = self.desk.clone();
-        let request = cx.background_spawn(async move { desk.library() });
+        let request = cx.background_spawn(async move { (target.load(&desk, &files), files) });
         cx.spawn(async move |this, cx| {
-            let result = request.await;
+            let (result, files) = request.await;
             let _ = this.update(cx, |studio, cx| {
                 studio.busy = None;
-                match result {
-                    Ok(data) => {
-                        studio.inbox = data.inbox;
-                        studio.clips = data.clips;
-                        studio.picks.retain(|file| studio.clips.iter().any(|clip| &clip.file == file));
-                        studio.projects =
-                            data.projects.into_iter().filter(|p| p.format == "montage").collect();
-                        studio.posters.clear();
+                let result = result.and_then(|(project, timeline)| {
+                    if append {
+                        return studio.editor.as_mut().unwrap().timeline.append(timeline);
                     }
-                    Err(e) => studio.message = e.to_string(),
+                    if let Some(e) = &mut studio.editor {
+                        e.unload(cx);
+                    }
+                    studio.editor = Some(Editor::new(project, timeline));
+                    Ok(())
+                });
+                match result {
+                    Ok(()) => {
+                        studio.inbox = inbox;
+                        studio.editor.as_mut().unwrap().titles.extend(titles);
+                        studio.inspector = Inspector::Cut;
+                        studio.load_posters(cx);
+                        studio.preview(cx);
+                        if !files.is_empty() {
+                            cx.emit(Event::Placed(files));
+                        }
+                    }
+                    Err(err) => studio.message = err.to_string(),
                 }
                 cx.notify();
             });
@@ -160,33 +274,26 @@ impl Studio {
         .detach();
     }
 
-    fn load_posters(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
-        let mut files = vec![];
-        for i in range {
-            let file = match &self.editor {
-                Some(e) => &e.timeline.cuts()[i].file,
-                None => &self.clips[i].file,
-            };
-            if !self.posters.contains_key(file) {
-                self.posters.insert(file.clone(), None);
-                files.push(file.clone());
+    fn load_posters(&mut self, cx: &mut Context<Self>) {
+        let e = self.editor.as_mut().unwrap();
+        let mut files = Vec::new();
+        for cut in e.timeline.cuts() {
+            if !e.posters.contains_key(&cut.file) && !files.contains(&cut.file) {
+                files.push(cut.file.clone());
             }
         }
-        if files.is_empty() {
-            return;
-        }
         let desk = self.desk.clone();
-        cx.spawn(async move |this, cx| {
+        e.loading = Some(cx.spawn(async move |this, cx| {
             for file in files {
                 let desk = desk.clone();
                 let name = file.clone();
-                let result = cx.background_spawn(async move { desk.poster(&name) }).await;
+                let Ok(bytes) = cx.background_spawn(async move { desk.poster(&name) }).await else {
+                    continue;
+                };
                 if this
                     .update(cx, |studio, cx| {
-                        if let Ok(bytes) = result {
-                            studio
-                                .posters
-                                .insert(file, Some(Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))));
+                        if let Some(e) = &mut studio.editor {
+                            e.posters.insert(file, Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes)));
                             cx.notify();
                         }
                     })
@@ -195,53 +302,14 @@ impl Studio {
                     break;
                 }
             }
-        })
-        .detach();
-    }
-
-    fn open(&mut self, project: Option<Project>, cx: &mut Context<Self>) {
-        let files = project.as_ref().map_or_else(|| self.picks.clone(), |p| p.clips.clone());
-        if files.is_empty() {
-            return;
-        }
-        self.busy = Some("Reading clip durations…");
-        let desk = self.desk.clone();
-        let request = cx.background_spawn(async move { (desk.compose(&files, project.as_ref()), project) });
-        cx.spawn(async move |this, cx| {
-            let (timeline, mut project) = request.await;
-            let _ = this.update(cx, |studio, cx| {
-                studio.busy = None;
-                match timeline {
-                    Err(e) => studio.message = e.to_string(),
-                    Ok(timeline) => {
-                        if let Some(p) = &mut project {
-                            p.sequence.get_or_insert_with(|| timeline.cuts().to_vec());
-                        }
-                        let title = project
-                            .as_ref()
-                            .map(|p| p.title.clone())
-                            .unwrap_or_else(|| format!("Montage {}", studio.projects.len() + 1));
-                        studio.editor = Some(Editor {
-                            project,
-                            title,
-                            timeline,
-                            playback: None,
-                            position: 0.,
-                            scroll: Default::default(),
-                            error: None,
-                        });
-                        studio.preview(cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        }));
     }
 
     fn preview(&mut self, cx: &mut Context<Self>) {
         let e = self.editor.as_mut().unwrap();
         e.unload(cx);
+        e.position = e.timeline.offset(e.timeline.selected());
+        e.scroll.scroll_to_item(e.timeline.selected());
         e.error = None;
         let (player, updates) = player::open(self.desk.preview(&e.timeline), e.position);
         let frames = cx.spawn(async move |this, cx| {
@@ -280,11 +348,7 @@ impl Studio {
     }
 
     fn change(&mut self, edit: Edit, cx: &mut Context<Self>) {
-        let e = self.editor.as_mut().unwrap();
-        let t = &mut e.timeline;
-        if t.edit(edit) {
-            e.position = t.offset(t.selected());
-            e.scroll.scroll_to_item(t.selected(), ScrollStrategy::Nearest);
+        if self.editor.as_mut().unwrap().timeline.edit(edit) {
             self.preview(cx);
         }
     }
@@ -293,7 +357,8 @@ impl Studio {
         if let Some(mut e) = self.editor.take() {
             e.unload(cx)
         }
-        self.picks.clear();
+        self.message.clear();
+        cx.emit(Event::Library);
         self.rename = None;
         self.drag = None;
     }
@@ -301,26 +366,35 @@ impl Studio {
     fn save(&mut self, after: AfterSave, cx: &mut Context<Self>) {
         let e = self.editor.as_mut().unwrap();
         e.send(Command::Pause);
-        if !e.dirty() {
+        if !e.dirty() && after != AfterSave::Copy {
             self.saved(after, cx);
             return;
         }
         let desk = self.desk.clone();
-        let project = e.project.clone();
-        let title = e.title.clone();
+        let (project, title) = if after == AfterSave::Copy {
+            (None, format!("{} copy", e.title.chars().take(195).collect::<String>()))
+        } else {
+            (e.project.clone(), e.title.clone())
+        };
         let cuts = e.timeline.cuts().to_vec();
+        let brief = e.brief.clone();
         self.busy = Some("Saving…");
-        let request = cx.background_spawn(async move { desk.save(project.as_ref(), &title, &cuts) });
+        let request = cx.background_spawn(async move { desk.save(project.as_ref(), &title, &brief, &cuts) });
         cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |studio, cx| {
                 studio.busy = None;
                 match result {
                     Ok(p) => {
-                        studio.projects.retain(|old| old.id != p.id);
-                        studio.projects.insert(0, p.clone());
-                        studio.editor.as_mut().unwrap().project = Some(p);
-                        studio.saved(after, cx);
+                        let e = studio.editor.as_mut().unwrap();
+                        e.title = p.title.clone();
+                        e.project = Some(p.clone());
+                        cx.emit(Event::Saved(p));
+                        if e.dirty() {
+                            studio.message = "Restart the updated Pépite service to save the brief.".into();
+                        } else {
+                            studio.saved(after, cx);
+                        }
                     }
                     Err(err) => studio.message = format!("Could not save. {err}"),
                 }
@@ -332,7 +406,25 @@ impl Studio {
 
     fn saved(&mut self, after: AfterSave, cx: &mut Context<Self>) {
         match after {
-            AfterSave::Stay => self.message = "Project saved".into(),
+            AfterSave::Stay | AfterSave::Copy => self.message = "Project saved".into(),
+            AfterSave::Brief => {
+                let project = self.editor.as_ref().unwrap().project.clone().unwrap();
+                let desk = self.desk.clone();
+                self.busy = Some("Preparing prompt…");
+                let request = cx.background_spawn(async move { desk.prompt(&project) });
+                cx.spawn(async move |this, cx| {
+                    let result = request.await;
+                    let _ = this.update(cx, |studio, cx| {
+                        studio.busy = None;
+                        match result {
+                            Ok(text) => studio.editor.as_mut().unwrap().prompt = Some(text),
+                            Err(err) => studio.message = format!("Could not prepare prompt. {err}"),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             AfterSave::Library => self.library(cx),
             AfterSave::Export => {
                 let project = self.editor.as_ref().unwrap().project.clone().unwrap();
@@ -349,9 +441,8 @@ impl Studio {
                                 if !p.versions.contains(&file) {
                                     p.versions.insert(0, file.clone());
                                 }
-                                if let Some(row) = studio.projects.iter_mut().find(|row| row.id == p.id) {
-                                    *row = p.clone();
-                                }
+                                cx.emit(Event::Saved(p.clone()));
+                                studio.inspector = Inspector::Versions;
                                 format!("Exported {file}")
                             }
                             Err(e) => format!("Export failed. {e}"),
@@ -373,11 +464,8 @@ impl Studio {
     }
 
     pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.editor.is_none() {
-            return true;
-        }
         self.finish_name();
-        if self.busy.is_some() || self.editor.as_ref().is_some_and(|e| e.dirty()) {
+        if self.busy() || self.editor.as_ref().is_some_and(|e| e.dirty()) {
             self.message = "Save or discard this montage before closing.".into();
             cx.notify();
             false
@@ -386,7 +474,7 @@ impl Studio {
         }
     }
 
-    fn act(&mut self, action: StudioAction, window: &mut Window, cx: &mut Context<Self>) {
+    fn act(&mut self, action: StudioAction, cx: &mut Context<Self>) {
         use StudioAction::*;
         if self.busy.is_some() {
             return;
@@ -395,6 +483,9 @@ impl Studio {
         self.finish_name();
         self.drag = None;
         if let Some(e) = &mut self.editor {
+            if !matches!(action, CopyPrompt | Save | Toggle | Home | Step(_) | Select(_)) {
+                e.prompt = None;
+            }
             let t = &e.timeline;
             let at = t.active().start + e.position - t.offset(t.selected());
             match action {
@@ -402,20 +493,38 @@ impl Studio {
                 Save => self.save(AfterSave::Stay, cx),
                 Export => self.save(AfterSave::Export, cx),
                 Discard => self.library(cx),
-                CopyPath => {
-                    if let Some(p) = &e.project
-                        && let Some(file) = p.versions.first()
-                    {
-                        let path = self.inbox.join("studio").join(&p.id).join("renders").join(file);
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
-                        self.message = format!("Copied path to {file}");
+                AddClips => {
+                    self.pause(cx);
+                    cx.emit(Event::AddClips);
+                }
+                Inspect(tab) => {
+                    self.inspector = tab;
+                    if tab == Inspector::Brief {
+                        e.send(Command::Pause);
                     }
                 }
-                Copy => {
-                    e.project = None;
-                    e.title.push_str(" copy");
-                    self.save(AfterSave::Stay, cx);
+                ReviewPrompt => self.save(AfterSave::Brief, cx),
+                CopyPrompt => {
+                    if let Some(prompt) = &e.prompt {
+                        cx.write_to_clipboard(ClipboardItem::new_string(prompt.clone()));
+                        self.message = "Prompt copied".into();
+                    }
                 }
+                CopyPath(i) | OpenVersion(i) => {
+                    if let Some(p) = &e.project
+                        && let Some(file) = p.versions.get(i)
+                    {
+                        let path = self.inbox.join("studio").join(&p.id).join("renders").join(file);
+                        if matches!(action, OpenVersion(_)) {
+                            e.send(Command::Pause);
+                            cx.open_with_system(&path);
+                        } else {
+                            cx.write_to_clipboard(ClipboardItem::new_string(path.display().to_string()));
+                            self.message = format!("Copied path to {file}");
+                        }
+                    }
+                }
+                Copy => self.save(AfterSave::Copy, cx),
                 Rename => self.rename = Some(e.title.clone()),
                 Toggle => {
                     if e.error.is_some() {
@@ -433,44 +542,9 @@ impl Studio {
                 In => self.change(Edit::TrimIn(at), cx),
                 Out => self.change(Edit::TrimOut(at), cx),
                 Change(edit) => self.change(edit, cx),
-                _ => return,
             }
-        } else {
-            match action {
-                Back => {
-                    let _ = self.parent.update(cx, |parent, cx| {
-                        parent.studio = None;
-                        parent.focus.focus(window, cx);
-                        parent.refresh(cx);
-                        cx.notify();
-                    });
-                }
-                All => {
-                    if self.picks.len() == self.clips.len().min(MAX_CUTS) {
-                        self.picks.clear()
-                    } else {
-                        self.picks = self.clips.iter().take(MAX_CUTS).map(|c| c.file.clone()).collect()
-                    }
-                }
-                Pick(i) => {
-                    let file = &self.clips[i].file;
-                    if let Some(i) = self.picks.iter().position(|f| f == file) {
-                        self.picks.remove(i);
-                    } else if self.picks.len() < MAX_CUTS {
-                        self.picks.push(file.clone())
-                    } else {
-                        self.message = "Up to 50 clips per montage".into()
-                    }
-                }
-                Create => self.open(None, cx),
-                Open(i) => {
-                    if let Some(p) = self.projects.get(i) {
-                        self.open(Some(p.clone()), cx)
-                    }
-                }
-                Refresh => self.refresh(cx),
-                _ => return,
-            }
+        } else if matches!(action, Back) {
+            self.library(cx);
         }
         cx.notify();
     }

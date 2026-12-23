@@ -75,7 +75,7 @@ def desktop(folder):
         os.environ["DISPLAY"] = display
         with running("pepite", "desktop", "--sample") as app:
             window = subprocess.check_output([
-                "xdotool", "search", "--sync", "--onlyvisible", "--name", "Clipper",
+                "xdotool", "search", "--sync", "--onlyvisible", "--name", "Library$",
             ], timeout=60).splitlines()[0]
             subprocess.run(["xdotool", "windowfocus", window], check=True, timeout=5)
 
@@ -84,12 +84,15 @@ def desktop(folder):
 
             def frame(previous=None):
                 colors, signature = subprocess.check_output([
-                    "magick", "import", "-window", window, "-crop", "480x270+550+160",
+                    "magick", "import", "-window", window, "-crop", "440x240+250+170",
                     "-format", "%k %#", "info:",
                 ], timeout=5).split()
                 if int(colors) > 500 and signature != previous:
                     return signature
 
+            keys("ctrl+2")
+            wait_for("Clip", lambda: subprocess.check_output(
+                ["xdotool", "getwindowname", window], timeout=5).strip().endswith(b"Clip"))
             wait_for("the first sample frame", frame)
             keys("Right", "Right", "i", "l", "o", "p")
             previous = wait_for("preview", frame)
