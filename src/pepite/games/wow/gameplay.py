@@ -5,6 +5,8 @@ from bisect import bisect_left, insort_right
 from math import ceil, isfinite
 from typing import Iterator, NamedTuple
 
+from ...clock import Clock
+
 FLAGS = {301091: "Alliance", 301089: "Horde"}
 ITEMS = {5024: (4984, "Skull of Impending Doom"), 23097: (18638, "Hyper-Radiant Flame Reflector"),
          13141: (10724, "Gnomish Rocket Boots")}
@@ -193,7 +195,7 @@ class Track:
             events.append(fact)
 
 
-def records(evidence: Evidence, prefix: str, t0: float, dur: float) -> Iterator[tuple[Fact, dict]]:
+def records(evidence: Evidence, prefix: str, clock: Clock, dur: float) -> Iterator[tuple[Fact, dict]]:
     """Project events and overlapping auras onto the half-open clip interval."""
     def base(fact: Fact) -> dict:
         row = {"id": f"{prefix}{fact.line}", "source": "log", "type": fact.kind}
@@ -207,21 +209,21 @@ def records(evidence: Evidence, prefix: str, t0: float, dur: float) -> Iterator[
             row["spell_id"] = fact.spell_id
         return row
 
-    t1 = t0 + dur
+    t0, t1 = clock.wall(0), clock.wall(dur)
     lo = bisect_left(evidence.events, (t0,))
     hi = bisect_left(evidence.events, (t1,), lo)
     last_tick = (ceil(dur * 10000) - 1) / 10000
     participants = set()
     for fact in evidence.events[lo:hi]:
         participants.update((fact.actor, fact.target))
-        t = min(round(fact.at - t0, 4), last_tick)
+        t = min(round(clock.of_wall(fact.at), 4), last_tick)
         yield fact, {**base(fact), "t": t, **fact.fields}
     for fact in evidence.auras:
         until = fact.fields.get("end")
         if fact.at >= t1 or (until is not None and until <= t0):
             continue
-        start = max(0, round(fact.at - t0, 4))
-        end = dur if until is None or until >= t1 else min(dur, round(until - t0, 4))
+        start = max(0, round(clock.of_wall(fact.at), 4))
+        end = dur if until is None or until >= t1 else min(dur, round(clock.of_wall(until), 4))
         if end <= start:
             continue
         state = dict(base(fact), start=start, end=end)
@@ -229,12 +231,12 @@ def records(evidence: Evidence, prefix: str, t0: float, dur: float) -> Iterator[
             state["flag"] = FLAGS[fact.spell_id]
         if fact.at < t0:
             state["active_before_clip"] = True
-            if prior := round(t0 - fact.at, 4):
+            if prior := round(-clock.of_wall(fact.at), 4):
                 state["prior_seconds"] = prior
         if until is None or until >= t1:
             state["open_at_end"] = True
         for at, stacks in fact.fields.get("changes", ()):
-            t = round(at - t0, 4)
+            t = round(clock.of_wall(at), 4)
             if t0 <= at and start <= t < end:
                 change = {"t": t, "refresh": True} if stacks is None else {"t": t, "stacks": stacks}
                 state.setdefault("changes", []).append(change)

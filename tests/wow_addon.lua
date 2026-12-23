@@ -2,13 +2,14 @@ local now, server = 0, 1797800000
 local zone, map, area = "Durotar", 1, "none"
 local hidden = {}
 local winner, bars, icon
-local events, handle
+local events, frame
 local output = print
 SlashCmdList = {}
 DUEL_WINNER_KNOCKOUT = "%1$s has defeated %2$s in a duel."
 DUEL_WINNER_RETREAT = "%2$s has fled from %1$s in a duel."
 function print() end
 function GetTime() return now end
+function GetTimePreciseSec() return now end
 function GetServerTime() return server end
 function UnitName() return "Ember", "Flame" end
 function issecretvalue(value) return value == hidden end
@@ -28,15 +29,16 @@ C_UIWidgetManager = {
 }
 function CreateFrame()
     events = {}
-    return {
+    frame = {
         RegisterEvent = function(_, event) events[event] = true end,
-        SetScript = function(_, name, callback) assert(name == "OnEvent"); handle = callback end,
+        SetScript = function(self, name, callback) self[name] = callback end,
     }
+    return frame
 end
 
 local function fire(event, arg)
     assert(events[event], event)
-    handle(nil, event, arg)
+    frame:OnEvent(event, arg)
 end
 
 local function login()
@@ -131,3 +133,94 @@ local last = PepiteEvents[2048]
 login()
 PepiteTag("unplaced")
 assert(PepiteEvents[2048] == last)
+assert(not frame.OnUpdate)
+
+PepiteEvents, PepiteRun = {}, 0
+local wall, precise = 1797936163, 100
+function time() return wall end
+function GetServerTime() return server end
+function GetTimePreciseSec() return precise end
+now = 96.472
+login()
+precise = 100.125
+PepiteTag()
+assert(PepiteEvents[1]:match("^1|1797936163|1|1|125|"), PepiteEvents[1])
+
+local function update(seconds, dt)
+    now, precise = seconds, seconds
+    if frame.OnUpdate then frame:OnUpdate(dt) end
+end
+
+wall = wall + 4
+update(104.7, 4.7)
+wall = wall + 1
+update(104.9, 0.2)
+update(105.78, 0.88)
+wall = wall + 1
+update(105.79, 0.01)
+assert(not frame.OnUpdate)
+assert(PepiteEvents[1]:match("^1|1797936163|1|1|340|"), PepiteEvents[1])
+wall, precise = wall + 15, 108
+fire("PVP_MATCH_COMPLETE", 1)
+assert(PepiteEvents[2]:match("^1|1797936163|1|2|8215|Ember|489|Warsong Gulch|match|8000|loss|"), PepiteEvents[2])
+precise = 2599.351
+PepiteTag()
+assert(PepiteEvents[3]:match("^1|1797936163|1|3|2499566|"), PepiteEvents[3])
+
+GetTimePreciseSec, time = nil, nil
+now, server = 50, 1797800000
+login()
+PepiteTag()
+assert(PepiteEvents[4]:match("^1|1797800000|2|1|0|"))
+local previousRun = PepiteEvents[3]
+server = server + 2
+update(55.5, 2)
+now = 55.625
+PepiteTag()
+assert(PepiteEvents[5]:match("^1|1797800000|2|2|2125|"), PepiteEvents[5])
+update(56.24, 0.74)
+server = server + 1
+update(56.26, 0.02)
+PepiteTag()
+assert(PepiteEvents[6]:match("^1|1797800000|2|3|3010|"), PepiteEvents[6])
+assert(PepiteEvents[3] == previousRun)
+assert(not frame.OnUpdate)
+
+function GetTimePreciseSec() return hidden end
+function time() return hidden end
+login()
+for i = 1, 100 do update(56.26 + i / 10, 0.1) end
+assert(not frame.OnUpdate)
+PepiteTag()
+assert(PepiteEvents[7]:match("^1|1797800003|3|1|%d+|"), PepiteEvents[7])
+
+GetTimePreciseSec, time = nil, nil
+now, server = 50, 1797800100
+login()
+server = server + 2
+update(55.5, 2)
+update(56.24, 0.74)
+server = server + 1
+update(56.26, 0.02)
+fire("PVP_MATCH_COMPLETE", 1)
+assert(PepiteEvents[8]:match("|3010|Ember|489|Warsong Gulch|match|2760|loss|"), PepiteEvents[8])
+
+function GetTimePreciseSec() return precise end
+precise, server = 100, 1797800200
+login()
+server = server + 2
+update(101.950, 1.950)
+server = server + 1
+update(102.017, 0.067)
+PepiteTag()
+local tagMs = tonumber(PepiteEvents[9]:match("^1|1797800200|5|1|(%d+)|"))
+assert(tagMs and tagMs >= 3000 and tagMs <= 3016, PepiteEvents[9])
+
+precise, server = 100, 1797800300
+login()
+server = server + 2
+update(101.984, 1.984)
+server = server + 1
+update(102.0003, 0.0163)
+PepiteTag()
+assert(PepiteEvents[10]:match("^1|1797800300|6|1|3000|"), PepiteEvents[10])

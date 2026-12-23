@@ -1,4 +1,5 @@
-local server, started, player, fullName
+local wall, epoch, clock, started, offset
+local player, fullName
 local sequence = 0
 local bg
 
@@ -7,7 +8,58 @@ local function readable(value)
 end
 
 local function elapsed()
-    return math.floor((GetTime() - started) * 1000 + 0.5)
+    if not started then return ((readable(wall()) or epoch) - epoch) * 1000 end
+    return math.floor((clock() - started) * 1000 + 0.5)
+end
+
+local function refineOffset(ms)
+    offset = ms
+    local function adjust(prefix, at)
+        return prefix .. (tonumber(at) + ms)
+    end
+    for i = math.max(1, #PepiteEvents - sequence + 1), #PepiteEvents do
+        PepiteEvents[i] = PepiteEvents[i]:gsub("^(%d+|%d+|%d+|%d+|)(%d+)", adjust)
+    end
+end
+
+local function startClock(frame)
+    wall = time
+    epoch = wall and readable(wall())
+    if not epoch then
+        wall = GetServerTime
+        epoch = wall and readable(wall())
+    end
+    if not epoch then return end
+
+    clock = GetTimePreciseSec
+    started = clock and readable(clock())
+    local loginFrame
+    if not started then clock, loginFrame = GetTime, GetTime() end
+    offset = 0
+    local previous, second, remaining
+    frame:SetScript("OnUpdate", function(self, dt)
+        local tick = readable(wall())
+        remaining = remaining and remaining - dt or 3
+        if remaining <= 0 or not tick or tick < epoch then
+            return self:SetScript("OnUpdate", nil)
+        end
+        if not started then
+            -- GetTime can still report a frame from before the loading screen at login.
+            local current = clock()
+            if current == loginFrame then return end
+            started = current - (tick - epoch)
+        end
+        local now = elapsed()
+        if previous and tick == second + 1 and dt <= 0.1 and now > previous and now - previous <= 100 then
+            local boundary = (tick - epoch) * 1000
+            local earliest = math.max(0, boundary - now)
+            local latest = math.min(1000, boundary - previous)
+            if earliest <= latest then refineOffset(math.floor((earliest + latest) / 2)) end
+            return self:SetScript("OnUpdate", nil)
+        end
+        previous, second = now, tick
+    end)
+    return true
 end
 
 local function escape(value)
@@ -20,7 +72,7 @@ local function save(at, kind, ...)
     local instance, area, _, _, _, _, _, map = GetInstanceInfo()
     local zone = area == "pvp" and instance or GetRealZoneText()
     sequence = sequence + 1
-    local fields = {1, server, PepiteRun, sequence, at, player, map or "", zone or "", kind, ...}
+    local fields = {1, epoch, PepiteRun, sequence, at + offset, player, map or "", zone or "", kind, ...}
     for i, field in ipairs(fields) do fields[i] = escape(field) end
     PepiteEvents[#PepiteEvents + 1] = table.concat(fields, "|")
     if #PepiteEvents > 2048 then table.remove(PepiteEvents, 1) end
@@ -167,12 +219,10 @@ frame:SetScript("OnEvent", function(_, event, arg)
     if event == "PLAYER_LOGIN" then
         PepiteEvents = PepiteEvents or {}
         PepiteRun = (PepiteRun or 0) + 1
-        server = GetServerTime and readable(GetServerTime()) or time and time()
-        if not server then
+        if not startClock(frame) then
             print("Pépite could not read the clock. Tags and results are disabled.")
             return
         end
-        started = GetTime()
         local first, surname = UnitName("player")
         player = short(first)
         fullName = surname and first == player and first .. " " .. surname or first

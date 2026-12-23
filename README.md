@@ -410,7 +410,8 @@ A game is a folder under `src/pepite/games/` and one entry in `GAMES`. The entry
 and sound to record, a timeline builder, and two tables: the lanes, in draw order, and the kinds of spans and
 moments, with the words, colours and mark shapes the page draws. `games/wow/__init__.py` is the example and
 the docstring of `games/__init__.py` is the contract. A builder can read a game log or take the session's
-events, as CS2 does. It returns everything between wall-clock `t0` and `t0 + dur`, in seconds from `t0`.
+events, as CS2 does. It returns times in seconds from the start of the requested video range.
+The WoW builder uses the [recording clock](docs/wow-addon.md#how-tag-timing-works) to account for PC clock changes.
 
 ```
 {"lanes": {"where": [{"a": 10.0, "b": 100.0, "kind": "bg", "label": "Alterac Valley"}, ...],
