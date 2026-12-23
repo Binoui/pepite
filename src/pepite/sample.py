@@ -4,15 +4,12 @@ import os
 import shutil
 import subprocess
 import tempfile
-import threading
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import ffmpeg
 from .config import Config
-from .desk import Desk
-from .server import make_server
 
 START = datetime(2025, 6, 14, 20)
 DURATION = 18
@@ -60,12 +57,11 @@ def sample_config(cfg: Config, root: Path) -> Config:
 def run_sample(cfg: Config, binary: str) -> int:
     with tempfile.TemporaryDirectory(prefix="pepite-sample-") as root:
         sample = sample_config(cfg, Path(root))
-        with make_server(Desk(sample)) as server:
-            thread = threading.Thread(target=server.serve_forever)
-            thread.start()
-            try:
-                env = {**os.environ, "PEPITE_PORT": str(server.server_port)}
-                return subprocess.run([binary], env=env).returncode
-            finally:
-                server.shutdown()
-                thread.join()
+        env = {
+            **os.environ,
+            "PEPITE_DIR": str(sample.sessions),
+            "PEPITE_INBOX": str(sample.inbox),
+            "PEPITE_WOW": str(sample.wow),
+            "PEPITE_T3_PROJECT": "",
+        }
+        return subprocess.run([binary], env=env).returncode

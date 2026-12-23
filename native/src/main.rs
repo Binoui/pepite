@@ -1,11 +1,11 @@
-mod cut;
 mod desk;
 mod ingest;
 mod library;
-mod montage;
 mod player;
 mod studio;
 mod ui;
+
+use pepite_core::{cut, montage};
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
@@ -212,10 +212,9 @@ impl Review {
 }
 
 impl Clipper {
-    fn new(port: u16, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(desk: Desk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let desk = Desk::new(port);
         let studio = cx.new(|_| studio::Studio::new(desk.clone()));
         cx.subscribe(&studio, |app, _, event, cx| app.studio_event(event, cx)).detach();
         let mut app = Self {
@@ -536,11 +535,6 @@ impl Clipper {
         if self.notice.saving() || review.error.is_some() || review.frame.is_none() {
             return;
         }
-        if self.mode == Mode::Exact && !self.library.exact_cut {
-            self.notice = Notice::Message("Restart the updated Pépite service to enable Exact cut.".into());
-            cx.notify();
-            return;
-        }
         review.cancel_probe();
         let title = review.draft.title.trim().to_owned();
         self.naming = false;
@@ -821,7 +815,7 @@ enum Action {
 }
 
 fn main() -> anyhow::Result<()> {
-    let port = std::env::var("PEPITE_PORT").unwrap_or_else(|_| "8765".into()).parse()?;
+    let desk = Desk::from_env()?;
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -830,6 +824,7 @@ fn main() -> anyhow::Result<()> {
         })
         .detach();
         let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
+        let desk = desk.clone();
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -838,7 +833,7 @@ fn main() -> anyhow::Result<()> {
                 ..Default::default()
             },
             move |window, cx| {
-                let app = cx.new(|cx| Clipper::new(port, window, cx));
+                let app = cx.new(|cx| Clipper::new(desk, window, cx));
                 window.set_window_title(Tab::Library.title());
                 window.subscribe(&app, cx, |_, tab, window, _| window.set_window_title(tab.title())).detach();
                 app
