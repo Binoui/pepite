@@ -84,7 +84,7 @@ async function navigate() {
   if (s.route.page === 'clipper') openPart(target);
 }
 
-async function openPart({ name, part, restore, quick }) {
+async function openPart({ name, part, restore, quick, sync }) {
   message('Loading…');
   const x = s.list.sessions.find(x => x.name === name);
   const cur = { name, part, imported: x.imported };
@@ -99,6 +99,12 @@ async function openPart({ name, part, restore, quick }) {
     return;
   }
   if (s.cur !== cur) return;
+  if (sync && sync !== info.sync?.revision) {
+    toast('The recording sync changed. Find the play again.', true);
+    location.hash = 'library';
+    refreshList();
+    return;
+  }
   const dur = info.duration || 0, clamp = t => Math.min(dur, Math.max(0, t));
   let view = { a: 0, b: dur }, sel = s.sel, startAt = 0;
   if (restore) {

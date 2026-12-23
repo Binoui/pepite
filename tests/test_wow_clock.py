@@ -47,3 +47,10 @@ def test_wow_events_across_a_pc_clock_change(desk, shift):
     assert later["states"][0]["prior_seconds"] == 12
     assert later["events"][-1]["id"] == clip["events"][-1]["id"]
     assert [e["t"] for e in later["events"]] == [0.9, 5, 5, 6.25]
+
+    double, = app.find({"action": "double"})["results"]
+    assert (double["part"], double["t"], double["end"]) == (1, 19.9, 24.9)
+    assert "9.900 s" in double["reason"]
+    carry, = app.find({"action": "flag"})["results"]
+    assert "16.000 s" in carry["reason"]
+    assert carry["end"] == 28

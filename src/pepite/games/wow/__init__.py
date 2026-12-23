@@ -5,6 +5,7 @@ from .timeline import CombatLogs
 
 RED, GOLD = "#e5484d", "#e8b04a"
 MULTI = {2: "Double kill", 3: "Triple kill", 4: "Quadra kill", 5: "Penta kill"}
+SHORT_ZONES = {"Alterac Valley": "AV", "Warsong Gulch": "WSG", "Arathi Basin": "AB", "Eye of the Storm": "EotS"}
 
 
 def place(word: str):
@@ -29,8 +30,7 @@ LANES = (
         SpanKind("instance", place("dungeon"), "#4f3a86"),
         SpanKind("loading", lambda s: "Loading screen",
                  "repeating-linear-gradient(135deg, #2c2d32 0 4px, #1c1d21 4px 8px)", over=True),
-    ), gap="Not in the world (logged out, character select)", places=Places("Between zones", short={
-        "Alterac Valley": "AV", "Warsong Gulch": "WSG", "Arathi Basin": "AB", "Eye of the Storm": "EotS"})),
+    ), gap="Not in the world (logged out, character select)", places=Places("Between zones", short=SHORT_ZONES)),
     Spans("bosses", "Bosses", (
         SpanKind("killed", pull("killed"), "#5e4596"),
         SpanKind("wipe", pull("wipe"), "#4a4c54"),

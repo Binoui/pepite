@@ -1,6 +1,9 @@
 """The combat log lined up with the recording: lanes, moments and the session list's summary."""
 
+import os
+
 from conftest import ME, T0, CombatLog, foe, friend, make_session, session_name, START, MOB
+from pepite.games.wow.timeline import CombatLogs
 
 NAME = session_name(START)
 TWO_MINUTES = (6.0,) * 20
@@ -177,3 +180,53 @@ def test_repeated_invalid_timestamps_do_not_borrow_the_last_valid_time(desk):
     log.write_text(header + invalid * 2 + last)
     tl = desk.get(f"/api/timeline?name={NAME}&part=0").json()
     assert tl["moments"] == [{"t": 4.0, "kind": "kill", "text": "Killed Ember"}]
+
+
+def kills(logs):
+    return [m["who"] for m in logs.build(T0, 10)["moments"]]
+
+
+def test_replacing_a_log_with_the_same_size_and_timestamp(desk):
+    logs = CombatLogs(desk.wow)
+    path = CombatLog(desk.logs, T0).kill(T0 + 2, foe("Ash")).write()
+    written = path.stat()
+    assert kills(logs) == ["Ash"]
+    path.rename(desk.wow / "old.txt")
+    assert kills(logs) == []
+    CombatLog(desk.logs, T0).kill(T0 + 2, foe("Sky")).write()
+    os.utime(path, ns=(written.st_atime_ns, written.st_mtime_ns))
+    assert kills(logs) == ["Sky"]
+
+
+def test_rewriting_a_log_in_place_at_the_same_length(desk):
+    logs = CombatLogs(desk.wow)
+    path = CombatLog(desk.logs, T0).kill(T0 + 2, foe("Ash")).write()
+    os.utime(path, (T0 + 3, T0 + 3))
+    assert kills(logs) == ["Ash"]
+    CombatLog(desk.logs, T0).kill(T0 + 2, foe("Sky")).write()
+    os.utime(path, (T0 + 4, T0 + 4))
+    assert kills(logs) == ["Sky"]
+
+
+def test_log_grows_from_an_inserted_line(desk):
+    logs = CombatLogs(desk.wow)
+    log = CombatLog(desk.logs, T0).kill(T0 + 4, foe("Sky"))
+    log.write()
+    assert kills(logs) == ["Sky"]
+    log.kill(T0 + 2, foe("Ash")).write()
+    assert kills(logs) == ["Ash", "Sky"]
+
+
+def test_appended_kills_appear_once_when_the_line_is_complete(desk):
+    logs = CombatLogs(desk.wow)
+    path = CombatLog(desk.logs, T0).kill(T0 + 2, foe("Ash")).kill(T0 + 4, foe("Sky")).write()
+    header, first, last = path.read_bytes().splitlines(keepends=True)
+    path.write_bytes(header + first)
+    assert kills(logs) == ["Ash"]
+    with path.open("ab") as f:
+        f.write(last[:-1])
+    assert kills(logs) == ["Ash"]
+    with path.open("ab") as f:
+        f.write(b"\n")
+    assert kills(logs) == ["Ash", "Sky"]
+    assert kills(logs) == ["Ash", "Sky"]

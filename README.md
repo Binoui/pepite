@@ -119,6 +119,33 @@ bind = ALT, F12, exec, ~/.local/bin/pepite tag
 Log out and back in to run the autostart command. Start WoW and use `/combatlog`
 in game if you want the timeline lanes.
 
+## Find a play across recordings
+
+In the web Library, choose **Find a play**. Pick a play and add any details you
+remember, then choose **Find plays**. Pépite searches local WoW combat logs
+and [synced imports](#match-a-wow-combat-log-to-a-recording). **Library date**
+uses the day the recording started or the day you imported the video.
+
+| To find | Choose | Add |
+|---|---|---|
+| A double kill in Arathi Basin | Double kill or more | Map or zone `AB` |
+| A flag run with Skull of Impending Doom | Flag carry | Map or zone `WSG` and spell or item `Skull` |
+| Interrupts of Holy Light | Interrupt | Spell or item `Holy Light` |
+| Deaths during a boss fight | Death | The boss name |
+
+Finder counts killing blows on different players with up to 10 seconds
+between each kill. It recognizes the Skull by its logged spell, Flee.
+The carry duration covers the time shown in the log and recording.
+Check the video to see whether you scored.
+
+Open a result to preview the suggested cut in Clipper. It includes up to
+15 seconds of setup and 5 seconds after the play, within the current part.
+Drag the handles to adjust the cut, then choose **Export clip** to save it.
+Return to **Library** to try another result. Choose **Search again**
+after you add a log. Saved clips stay under **Clips** even if the original
+recording expires. If an older import has markers but Finder misses its
+plays, match the log again to save the detailed events.
+
 ## Clip a WoW moment
 
 Open the [Library](http://127.0.0.1:8765/) to browse sessions, clips, and projects.

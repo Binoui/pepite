@@ -12,8 +12,49 @@
 <div id="viewSessions" class="workspace" hidden>
   <header class="mast">
     <h1 class="brand"><i></i>Pépite</h1><span class="crumb">Library</span>
+    <button class="b" id="openFinder" type="button" aria-controls="finder" aria-expanded="false">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+        <circle cx="6.5" cy="6.5" r="5"/><path d="m10 10 4.5 4.5"/>
+      </svg>Find a play
+    </button>
     <button class="b go" id="quick" type="button">Quick clip <kbd>Alt+F10</kbd></button>
   </header>
+  <form id="finder" role="search" aria-labelledby="finderTitle" hidden>
+    <div class="heading">
+      <h2 id="finderTitle">Find a WoW play</h2>
+      <span>Search combat logs across sessions and synced imports.</span>
+      <button class="b quiet" id="closeFinder" type="button">Close</button>
+    </div>
+    <div class="findFilters">
+      <label>Play
+        <select id="findAction" name="action">
+          <option value="any">Any play</option>
+          <option value="kill">Killing blow</option>
+          <option value="double">Double kill or more</option>
+          <option value="triple">Triple kill or more</option>
+          <option value="interrupt">Interrupt</option>
+          <option value="death">Death</option>
+          <option value="flag">Flag carry</option>
+          <option value="cast">Spell or item use</option>
+        </select>
+      </label>
+      <label>Map or zone<input id="findZone" name="zone" type="text" placeholder="AB or WSG"></label>
+      <label>Opponent<input id="findOpponent" name="opponent" type="text" placeholder="Character name"></label>
+      <label>Spell or item<input id="findSpell" name="spell" type="text" placeholder="Name or ID"></label>
+      <label>Boss<input id="findBoss" name="boss" type="text" placeholder="Boss name"></label>
+      <label>Library date<input id="findDate" name="date" type="date"></label>
+    </div>
+    <div class="findActions">
+      <button id="findPlays" class="b go" type="submit">Find plays</button>
+      <button id="clearFinder" class="b quiet" type="button">Clear filters</button>
+      <span id="findStatus" class="muted" role="status"></span>
+      <div id="findPages" hidden>
+        <button id="findPrevious" class="b" type="button">Previous</button>
+        <button id="findNext" class="b" type="button">Next</button>
+      </div>
+    </div>
+    <div id="findResults"></div>
+  </form>
   <div class="library">
     <section class="recordings">
       <div class="heading"><h2>Sessions</h2><span id="sessionCount"></span></div>

@@ -5,6 +5,7 @@ A file is parsed once and then only for what WoW appends. Everything kept is in 
 """
 
 import csv
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -52,6 +53,8 @@ class Log:
 
     def __init__(self, path: Path | None = None):
         self.path, self.pos = path, 0
+        self._stat: os.stat_result | None = None
+        self._last_line = b""
         self._line = 0
         self._track = Track()
         self.evidence = self._track.evidence
@@ -71,20 +74,32 @@ class Log:
         if self.path is None:
             return
         try:
-            size = self.path.stat().st_size
+            current = self.path.stat()
+            previous = self._stat
+            if previous is not None:
+                same = os.path.samestat(previous, current)
+                if same and current.st_size == previous.st_size and current.st_mtime_ns == previous.st_mtime_ns:
+                    return
+                if not same or current.st_size <= previous.st_size:
+                    self.__init__(self.path)
+            with self.path.open("rb") as f:
+                f.seek(self.pos - len(self._last_line))
+                if f.read(len(self._last_line)) != self._last_line:
+                    self.__init__(self.path)
+                    f.seek(0)
+                while self.pos < current.st_size:
+                    line = f.readline(current.st_size - self.pos)
+                    if not line.endswith(b"\n"):
+                        break  # WoW is still writing this line
+                    self._last_line = line
+                    self.pos += len(line)
+                    self.feed(line)
+            if os.path.samestat(current, self.path.stat()):
+                self._stat = current
+                return
         except OSError:
-            return
-        if size < self.pos:  # rewritten: start over
-            self.__init__(self.path)
-        if size == self.pos:
-            return
-        with self.path.open("rb") as f:
-            f.seek(self.pos)
-            for line in f:
-                if not line.endswith(b"\n"):
-                    break  # WoW is still writing this line
-                self.pos += len(line)
-                self.feed(line)
+            pass
+        self.__init__(self.path)
 
     def feed(self, line: bytes) -> None:
         self._line += 1

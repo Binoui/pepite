@@ -12,6 +12,7 @@
 //   api.js, dom.js, format.js   small shared pieces
 
 import './library.js';
+import './finder.js';
 import './moments.js';
 import './strip.js';
 import './lanes.js';
