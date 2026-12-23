@@ -1,17 +1,103 @@
-"""Publish a clip's optional gameplay companion without changing its inbox metadata."""
-
 import hashlib
 import json
 import os
 import stat
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
-from . import ffmpeg
+from . import clip_format, ffmpeg
 from .store import Session
 from .timeline import Timelines
+
+_MAX_BYTES = 2 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Companion:
+    path: Path
+    digest: str
+    clip: dict
+    anchors: dict
+
+    def summary(self, start: float = 0, end: float | None = None) -> list[str]:
+        if end is None:
+            end = self.clip["media"]["duration"]
+        return clip_format.summary(self.clip, self.anchors, start, end)
+
+
+def _label(value: str) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 100 and value.isprintable() and bool(value.strip())
+
+
+def _check_fields(doc: dict) -> None:
+    context, sources = doc["context"], doc["sources"]
+    if not sources or not _label(context.get("zone", doc["game"])):
+        raise ValueError
+    for name, player in context["players"].items():
+        if not _label(name) or not isinstance(player, dict):
+            raise ValueError
+    for name, source in sources.items():
+        if not _label(name) or not source["scope"].strip() or source["kind"] not in (
+                "addon", "combat_log", "video", "player"):
+            raise ValueError
+    for key in ("events", "states", "plays", "links"):
+        if not isinstance(doc.get(key, []), list):
+            raise ValueError
+    for item in context.get("items", []):
+        if not _label(item["name"]) or type(item["spell_id"]) is not int:
+            raise ValueError
+    if "match" in context:
+        match = context["match"]
+        if match["source"] not in sources or "result" in match and match["result"] not in ("win", "loss", "draw"):
+            raise ValueError
+        if any(type(match.get(key, 0)) is not int for key in ("killing_blows", "deaths")):
+            raise ValueError
+    for row in doc["events"] + doc["states"]:
+        if not _label(row["id"]) or not _label(row["type"]):
+            raise ValueError
+        if any(k in row and not _label(row[k]) for k in ("spell", "interrupted", "broken_by", "flag", "team")):
+            raise ValueError
+        if any(k in row and type(row[k]) is not int for k in ("before", "after", "spell_id", "target_hp")):
+            raise ValueError
+        if "amount" in row and (type(row["amount"]) not in (float, int) or not isfinite(row["amount"])):
+            raise ValueError
+        if row["type"] in ("flag_carry", "flag_capture") and not ("flag" in row and "actor" in row):
+            raise ValueError
+        if row["type"] == "score_change" and "team" not in row:
+            raise ValueError
+    if any(row["type"] == "flag_carry" for row in doc["events"]):
+        raise ValueError
+    for state in doc["states"]:
+        if state["type"] in clip_format.OUTCOMES:
+            raise ValueError
+        if any(state.get(key, True) is not True for key in ("active_before_clip", "open_at_end")):
+            raise ValueError
+
+
+def for_edit(clip: Path) -> Companion | None:
+    def opener(path, flags):
+        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+    path = clip.with_suffix(".pepite.json")
+    try:
+        with open(path, "rb", opener=opener) as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BYTES:
+                return None
+            raw = stream.read(_MAX_BYTES + 1)
+        if len(raw) > _MAX_BYTES:
+            return None
+        doc = json.loads(raw.decode("utf-8"))
+        if (doc["format"], doc["version"], doc["game"], doc["media"]["file"]) != ("pepite", "0.2", "wow", clip.name):
+            return None
+        _check_fields(doc)
+        anchors = clip_format.index(doc)
+        return Companion(path, hashlib.sha256(raw).hexdigest(), doc, anchors)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+        return None
 
 
 def _media(clip: Path) -> dict:

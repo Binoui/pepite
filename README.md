@@ -247,6 +247,10 @@ versions here. Open it in the desktop app to edit the sequence.
    Use the arrows to change the order. The player shows one source or finished version at a time.
 4. Describe what you want the viewer to notice. Studio saves your draft as you type.
 5. Choose **Review prompt**. Check the instructions, local paths, clip notes, and game events.
+   For WoW clips with [gameplay data](#read-the-gameplay-behind-a-clip), Studio includes a
+   short summary for each cut and the path to the full `.pepite.json` file.
+   Studio lists up to 12 moments per cut, with priority for outcomes such as kills and captures.
+   Times refer to the original MP4, even if you trimmed the clip.
 6. Choose **Copy prompt** and paste it into an editing agent that can access those files.
    The agent needs its own video tools and access to the output directory.
 7. Reopen the project from Library. Select a finished MP4 under **Versions** to watch it.
@@ -266,7 +270,11 @@ If the page service is already running, restart just that service to read the se
 Choose **Review prompt**, then **Send to T3**. Follow the conversation and approve any tool requests in T3.
 Later requests for that edit go to the same thread while the target stays the same.
 
-Your agent runs with its own permissions. It can read local media and send content to its provider.
+If the gameplay file changes before you send the prompt, review the prompt again.
+Studio skips unreadable gameplay files and files over 2 MiB. You can still send the clip notes and events.
+
+Your agent runs with its own permissions. It can read local media and the full gameplay file,
+including player names, and send content to its provider.
 Review the prompt before you send it. Provider charges may apply.
 Pépite does not need your API key.
 
