@@ -85,8 +85,8 @@ class Query:
                 _, zone, boss = _context(log, play.at)
                 if self.zone not in zone.casefold() or self.boss not in boss.casefold():
                     continue
-                yield {"t": window.rel(play.at), "start": max(0, window.rel(play.first - 15)),
-                       "end": min(window.dur, window.rel(play.last + 5)),
+                yield {"t": window.rel(play.at), "start": max(0, window.rel(play.first, -15)),
+                       "end": min(window.dur, window.rel(play.last, 5)),
                        "reason": play.reason, "zone": zone, "boss": boss}
 
     def _spell(self, event: Fact) -> bool:
@@ -134,7 +134,7 @@ class Query:
             first, last = hits[0].at, hits[-1].at
             title = MULTI.get(len(hits), f"{len(hits)} kills")
             names = ", ".join(hit.target for hit in hits)
-            yield Play(last, first, last, f"{title} · {names} in {last - first:.3f} s")
+            yield Play(last, first, last, f"{title} · {names} in {w.duration(first, last):.3f} s")
 
     def _carries(self, log: Log | Snapshot, w: Window) -> Iterator[Play]:
         if not log.evidence:
@@ -148,7 +148,7 @@ class Query:
                 continue
             focus = start
             observed = min(end, log.last_at)
-            reason = f"{FLAGS[aura.spell_id]} flag carry · {observed - start:.3f} s observed"
+            reason = f"{FLAGS[aura.spell_id]} flag carry · {w.duration(start, observed):.3f} s observed"
             if self.spell:
                 use = next((e for e in _events(log, start, end) if e.kind == "cast_success"
                             and e.actor == e.player == aura.player and self._spell(e)), None)
@@ -192,7 +192,7 @@ def _groups(log: Log | Snapshot, w: Window) -> Iterator[list[Fact]]:
     for event in _events(log, w.t0, w.t1):
         kill = event.kind == "killing_blow"
         if streak and (event.kind == "death" or event.player != streak[-1].player
-                       or event.at - streak[-1].at > MULTI_GAP
+                       or w.duration(streak[-1].at, event.at) > MULTI_GAP
                        or kill and _context(log, event.at)[0] > streak[0].at):
             yield streak
             streak = []

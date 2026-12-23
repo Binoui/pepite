@@ -60,10 +60,28 @@ Fields are version, epoch seconds at login, run, sequence, elapsed
 milliseconds, player, map ID, zone, event kind and its values. Reserved
 characters use percent escapes. The [desktop reader](../src/pepite/games/wow/addon.py)
 reads strings without evaluating Lua. It matches time, player and map when
-known and skips ambiguous saves. The addon uses the server clock if available
-and falls back to the client clock. Both report whole seconds at login.
-Check the footage before choosing a cut. A reload starts a new run and
-limits match coverage to time observed since the reload.
+known and skips ambiguous saves. A reload starts a new run and limits
+match coverage to time observed since the reload.
+
+## How tag timing works
+
+The addon reads the PC clock at login and falls back to server time if
+needed. It measures elapsed time with `GetTimePreciseSec()`. On clients
+without that clock, it waits for a new frame before it uses `GetTime()`.
+You can tag immediately. During the first few seconds, the addon watches
+for two frames on either side of a whole second. It uses them to refine
+the timestamps of this run, including any tags you already made.
+
+Pépite compares each WoW recording segment's file time with its end time
+in the video. A sustained shift can indicate a PC clock adjustment. Pépite
+uses the recorded times to align combat events and desktop markers.
+For addon records, it locates the login in the video and adds elapsed time.
+A clock adjustment during the fight therefore counts only once.
+
+Check the footage before a precise cut. The exact instant of a clock
+change within a segment is unknown. A sustained disk delay can resemble
+a clock change. Older addon saves lack the reading needed to correct a
+stale login clock. Refreshing a clip cannot recover that missing reading.
 
 ## Check the integration
 

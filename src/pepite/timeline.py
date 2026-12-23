@@ -2,7 +2,9 @@
 
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 
+from .clock import Clock
 from .config import Config
 from .games import TAG, EventTimeline, Game, Heat, Kind, Spans
 from .games.wow.finder import Query
@@ -26,7 +28,10 @@ class Timelines:
         self.builder = source if isinstance(source, EventTimeline) or source is None else source(cfg)
         self._summaries: dict[tuple[str, int], tuple[float, int, str | None, dict]] = {}
 
-    def _build(self, session: Session, t0: float, dur: float) -> dict:
+    def _build(self, session: Session, clock: Clock, dur: float) -> dict:
+        if isinstance(self.builder, CombatLogs) and not isinstance(session, ImportedRecording):
+            return self.builder.build(clock, dur)
+        t0 = clock.wall(0)
         if isinstance(session, ImportedRecording) and session.pair:
             return session.pair.build(t0, dur)
         if isinstance(self.builder, EventTimeline):
@@ -38,7 +43,7 @@ class Timelines:
             if session.pair:
                 yield from session.pair.find(part.offset, part.duration, query)
         elif isinstance(self.builder, CombatLogs):
-            yield from self.builder.find(session.clock(part).wall(0), part.duration, query)
+            yield from self.builder.find(session.clock(part), part.duration, query)
 
     def gameplay(self, session: Session, start: float, duration: float) -> dict | None:
         """Return player evidence in seconds from the start of this recording window."""
@@ -47,7 +52,7 @@ class Timelines:
         if not isinstance(self.builder, CombatLogs):
             return None
 
-        data = self.builder.gameplay(session.clock().wall(start), duration)
+        data = self.builder.gameplay(replace(session.clock(), offset=start), duration)
         if data:
             for i, t in enumerate(session.tags()):
                 at = round(t - start, 6)
@@ -62,7 +67,7 @@ class Timelines:
         """One part's timeline for the page, in part seconds: every lane the game declares, in its order and
         empty or not, the moments worded, and your tags."""
         clock = session.clock(part)
-        built = self._build(session, clock.wall(0), part.duration)
+        built = self._build(session, clock, part.duration)
         end = float("inf") if part.live else part.duration
         return {"game": session.game, "lanes": [_lane(lane, built["lanes"]) for lane in self._lanes()],
                 "moments": [self._moment(m) for m in built["moments"]],
@@ -86,7 +91,7 @@ class Timelines:
                 continue
             clock = session.clock(part)
             selected = []
-            for m in self._build(session, clock.wall(0), part.duration)["moments"]:
+            for m in self._build(session, clock, part.duration)["moments"]:
                 t = round(clock.session(m["t"]), 6)
                 if not a <= t <= b:
                     continue
@@ -106,7 +111,7 @@ class Timelines:
         if hit and hit[1:3] == (int(part.duration), revision) and now - hit[0] < ttl:
             return hit[3]
         try:
-            built = self._build(session, session.clock(part).wall(0), part.duration)
+            built = self._build(session, session.clock(part), part.duration)
         except Exception:  # a log problem never costs the list
             return {}
         out = {"places": self._places(built["lanes"]), "counts": self._counts(built["moments"])}

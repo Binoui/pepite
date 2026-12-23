@@ -21,22 +21,26 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
+from statistics import median
 
 from . import ffmpeg
-from .clock import Clock
+from .clock import Clock, Step
 
 NAME = r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d"
 SESSION = re.compile(rf"^{NAME}(\.mp4)?$")
 PIECE = re.compile(r"^(init\.mp4|seg\d+\.m4s)$")
+STEP_SIDE = 3
+STEP_WINDOW = 2 * STEP_SIDE
 FILE_STEP = 6.0  # thumbnail spacing for single-file sessions, which have no pieces
 
 
@@ -223,18 +227,66 @@ class HlsSession(Session):
 
     @property
     def start(self) -> float:
-        """The folder is named a moment before the recorder starts; the first piece's write time minus its
-        length is the real first frame (checked to about 0.15 s against a kill)."""
+        return self.clock().start
+
+    def _origin_from_mtime(self, piece: Piece, named: float) -> float | None:
+        if not PIECE.fullmatch(piece.file) or piece.file == "init.mp4":
+            return None
+        try:
+            st = (self.path / piece.file).stat(follow_symlinks=False)
+        except OSError:
+            return None
+        origin = st.st_mtime - (piece.start + piece.length)
+        if stat.S_ISREG(st.st_mode) and abs(origin - named) < 30:
+            return origin
+        return None
+
+    def clock(self, part: Part | None = None) -> Clock:
         named = self.named_at
+        offset = part.offset if part else 0.0
         try:
             pieces, _ = self.pieces()
-            if pieces:
-                t = (self.path / pieces[0].file).stat().st_mtime - pieces[0].length
-                if abs(t - named) < 30:  # pieces copied or touched later say nothing: keep the name's time
-                    return t
         except OSError:
-            pass
-        return named
+            return Clock(named, offset)
+        start = self._origin_from_mtime(pieces[0], named) if pieces else None
+        if start is None:
+            return Clock(named, offset)
+        if self.game != "wow":
+            return Clock(start, offset)
+
+        hit = self.store.clock_cache.get(self.name)
+        first = 0
+        steps: tuple[Step, ...] = ()
+        if hit and hit[1].start == start:
+            previous, clock = hit
+            if previous is pieces:
+                return Clock(start, offset, clock.steps)
+            if len(previous) < len(pieces) and pieces[:len(previous)] == previous:
+                first = max(0, len(previous) + 1 - STEP_WINDOW)
+                steps = clock.steps
+
+        steps += tuple(self._detect_steps(pieces, first, named))
+        self.store.clock_cache[self.name] = pieces, Clock(start, steps=steps)
+        return Clock(start, offset, steps)
+
+    def _detect_steps(self, pieces: list[Piece], first: int, named: float) -> Iterator[Step]:
+        """Require stable origins on both sides to rule out isolated write delays."""
+        samples = []
+        for i in range(first, len(pieces)):
+            origin = self._origin_from_mtime(pieces[i], named)
+            if origin is None:
+                samples.clear()
+                continue
+            samples = samples[1 - STEP_WINDOW:] + [origin]
+            if len(samples) < STEP_WINDOW:
+                continue
+            before, after = samples[:STEP_SIDE], samples[STEP_SIDE:]
+            if max(before) - min(before) > 0.1 or max(after) - min(after) > 0.1:
+                continue
+            delta = median(after) - median(before)
+            piece = pieces[i + 1 - STEP_SIDE]
+            if 0.25 <= abs(delta) < piece.length / 2:
+                yield Step(piece.start, piece.start + piece.length, delta)
 
     def splits(self) -> list[int]:
         try:
@@ -285,6 +337,7 @@ class HlsSession(Session):
     def delete(self) -> None:
         shutil.rmtree(self.path)
         self.store.pieces_cache.pop(self.name, None)
+        self.store.clock_cache.pop(self.name, None)
         self.store.events_cache.pop(self.name, None)
 
     def url(self, part: Part) -> str:
@@ -360,6 +413,7 @@ class Store:
     def __init__(self, root: Path):
         self.root = root
         self.pieces_cache: dict[str, tuple[tuple[float, int], tuple[list[Piece], bool]]] = {}
+        self.clock_cache: dict[str, tuple[list[Piece], Clock]] = {}
         self.events_cache: dict[str, tuple[tuple[int, int], list[dict]]] = {}
         self.split_lock = threading.Lock()
         self.keep_lock = threading.Lock()
