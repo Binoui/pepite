@@ -1041,7 +1041,7 @@ impl Render for Clipper {
         let body = match self.tab {
             Tab::Library if !self.browser.loaded => {
                 body.items_center().justify_center().child(label(if self.error.is_some() {
-                    "Refresh when the Pépite service is running."
+                    "Could not open the library. Check your folders and refresh."
                 } else {
                     "Opening Library…"
                 }))

@@ -402,7 +402,7 @@ impl Studio {
                         e.project = Some(p.clone());
                         cx.emit(Event::Saved(p));
                         if e.dirty() {
-                            studio.message = "Restart the updated Pépite service to save the brief.".into();
+                            studio.message = "Project saved, with additional edits pending.".into();
                         } else {
                             studio.saved(after, cx);
                         }

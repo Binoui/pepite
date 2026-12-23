@@ -1,5 +1,4 @@
 import json
-import socket
 import subprocess
 import sys
 
@@ -21,36 +20,26 @@ def test_desktop_sample_exports_a_double_kill_and_closes(desk, fakes, tmp_path):
     fakes("pepite-desktop", f"#!{sys.executable}\n" + """
 import json
 import os
-from http.client import HTTPConnection
 from pathlib import Path
+from pepite.config import Config
+from pepite.desk import Desk
 
-port = int(os.environ["PEPITE_PORT"])
-assert port not in (1, 8765)
-
-def api(path, body=None):
-    conn = HTTPConnection("127.0.0.1", port, timeout=10)
-    data = json.dumps(body) if body else None
-    conn.request("POST" if body else "GET", f"/api/{path}", data, {"Content-Type": "application/json"})
-    with conn.getresponse() as response:
-        assert response.status == 200, response.read()
-        return json.load(response)
-
-state = api("state")
+assert os.environ["PEPITE_T3_PROJECT"] == ""
+d = Desk(Config.from_env())
+state = d.state()
 session, = state["sessions"]
 name = session["name"]
-timeline = api(f"timeline?name={name}&part=0")
-clip = api("export", {"name": name, "part": 0, "start": 6, "end": 12, "label": "Double kill"})
-project = api("project", {"title": "Sample", "format": "montage", "clips": [clip["file"]], "brief": ""})
-assert not api("prompt", {"id": project["id"], "rev": project["rev"]})["target"]
-Path(os.environ["CALLS"], "desktop").write_text(json.dumps([port, state, timeline, clip]))
+timeline = d.timeline(name, 0)
+clip = d.export(name, 0, 6, 12, "Double kill", "Double kill")
+project = d.studio.save({"title": "Sample", "format": "montage", "clips": [clip["file"]], "brief": ""})
+assert not d.handoff.prepare({"id": project["id"], "rev": project["rev"]})["target"]
+Path(os.environ["CALLS"], "desktop").write_text(json.dumps([state, timeline, clip]))
 raise SystemExit(17)
 """)
     result = subprocess.run(SAMPLE, env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == 17, result.stderr
     assert not (fakes.calls / "capture").exists()
-    port, state, timeline, clip = json.loads((fakes.calls / "desktop").read_text())
-    with pytest.raises(ConnectionRefusedError):
-        socket.create_connection(("127.0.0.1", port), timeout=1)
+    state, timeline, clip = json.loads((fakes.calls / "desktop").read_text())
     assert not list(scratch.iterdir())
     assert list(desk.root.iterdir()) == [original]
     assert not list(desk.logs.iterdir())
