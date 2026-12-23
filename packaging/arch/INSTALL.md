@@ -32,18 +32,20 @@ and check again. Close any running older version before launching Pépite.
 
 ## Export a first clip
 
-1. Run `pepite desktop --sample`. This opens a temporary recording with two
-   WoW kills. It leaves background recording off.
+1. Run `pepite desktop --sample`. In Library, press **Ctrl+2** to open the
+   temporary recording with two WoW kills in Clip. Background recording stays off.
 2. Press Right twice, then **I**, **L**, **O**. Press **P** to preview
    seconds 2 through 12. Press **Ctrl+Enter** to export.
 3. Look in `~/Videos/pepite/sample` for the MP4 and JSON files.
    If you set `PEPITE_INBOX`, look in its `sample` subfolder instead.
 
-Run `pepite open` in your systemd user session to import your own H.264
-MP4 or MKV with one AAC track or no audio. Choose **Open recording** in
-the Library. You can trim immediately or match a WoW log first.
+Run `pepite desktop` in your systemd user session. Choose **Import** in
+Library or drop an H.264 MP4 or MKV with one AAC track or no audio into
+the window. You can trim immediately or match a WoW log first.
 Pépite stores a copy in the inbox. Allow twice the file size for an MKV.
-Run `pepite desktop` to edit the same library in the desktop app.
+Press **Ctrl+1** to review saved clips, then **A** to add each one to a
+montage. Choose **Open in Studio** to arrange and export it. Run
+`pepite open` to view the same library in the web editor.
 Without a systemd user session, keep `pepite serve` running in another
 terminal and open http://127.0.0.1:8765/ in your browser.
 

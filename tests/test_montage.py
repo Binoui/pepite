@@ -69,6 +69,19 @@ def test_sources_and_montage_survive_web_saves_and_reopen(desk, cuts):
 
 
 @needs_ffmpeg
+def test_montage_brief_and_cuts_share_a_revision(desk, cuts):
+    draft = post(desk, "montage", dict(title="Intro", sequence=cuts, brief="Open on the flag."))
+    request = dict(id=draft["id"], rev=draft["rev"])
+    assert "Open on the flag." in post(desk, "prompt", request)["prompt"]
+    update = dict(request, title="Final", sequence=cuts[1:])
+    post(desk, "montage", dict(update, brief="a" * 10001), 400)
+    edited = post(desk, "montage", dict(update, brief=""))
+    assert edited["brief"] == "" and edited["sequence"] == cuts[1:]
+    post(desk, "montage", dict(update, brief="Stale"), 409)
+    post(desk, "prompt", request, 400)
+
+
+@needs_ffmpeg
 def test_invalid_sources_and_ranges(desk, cuts):
     (desk.inbox / "linked.mp4").symlink_to(desk.inbox / "sound.mp4")
     (desk.inbox / "broken.mp4").write_bytes(b"bad")

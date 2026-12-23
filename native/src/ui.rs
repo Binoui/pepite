@@ -1,21 +1,24 @@
+mod library;
 mod overview;
 pub(super) use overview::Overview;
 
 use crate::{
-    Action, Clipper, Gesture, Mode, Notice, Review,
+    Action, Clipper, Gesture, Mode, Notice, Review, Tab,
     cut::{Drag, View},
+    library::Poster,
+    studio::Target,
 };
 use gpui::{prelude::*, *};
 
-pub(super) const BG: u32 = 0x121316;
-pub(super) const PANEL: u32 = 0x1b1d21;
+pub(super) const BG: u32 = 0x101115;
+pub(super) const PANEL: u32 = 0x1a1b20;
 pub(super) const HOVER: u32 = 0x2d3037;
 pub(super) const LINE: u32 = 0x32353b;
-pub(super) const LIGHT: u32 = 0xeeeeec;
+pub(super) const LIGHT: u32 = 0xf3f3f5;
 pub(super) const MUTED: u32 = 0xa2a7b0;
-pub(super) const GOLD: u32 = 0xf3ba56;
+pub(super) const GOLD: u32 = 0xffca5c;
 
-fn clock(t: f64) -> String {
+pub(super) fn clock(t: f64) -> String {
     let sec = t as u64;
     if sec >= 3600 {
         format!("{}:{:02}:{:02}", sec / 3600, sec / 60 % 60, sec % 60)
@@ -53,7 +56,7 @@ fn scroll_view(
 
 fn color(kind: &str) -> u32 {
     match kind {
-        "kill" => GOLD,
+        "kill" => LIGHT,
         "tag" => 0x61d7a6,
         "death" => 0xf67b82,
         "boss" => 0xcda1fc,
@@ -70,16 +73,6 @@ pub(super) fn row() -> Div {
 
 pub(super) fn label(text: impl Into<SharedString>) -> Div {
     div().text_size(px(12.)).text_color(rgb(MUTED)).child(text.into())
-}
-
-fn heading(title: &'static str, count: usize) -> Div {
-    row()
-        .h(px(42.))
-        .flex_none()
-        .px_4()
-        .justify_between()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(label(count.to_string()))
 }
 
 fn button(
@@ -110,28 +103,196 @@ fn button(
         })
 }
 
-impl Clipper {
-    fn library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.drag = None;
-        if let Some(r) = &mut self.current {
-            r.cancel_probe();
-            r.player.send(crate::Command::Pause);
+fn icon(path: &str, size: f32, ink: u32) -> Svg {
+    let source = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path stroke="white" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="{path}"/></svg>"#
+    );
+    svg().data(source.as_bytes()).size(px(size)).flex_none().text_color(rgb(ink))
+}
+
+fn command(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    cx: &Context<Clipper>,
+    run: impl Fn(&mut Clipper, &mut Context<Clipper>) + 'static,
+) -> Stateful<Div> {
+    row()
+        .id(id)
+        .flex_none()
+        .justify_center()
+        .gap_1()
+        .px_3()
+        .h(px(32.))
+        .rounded_md()
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .text_size(px(13.))
+        .hover(|d| d.opacity(0.8))
+        .child(title.into())
+        .on_click(cx.listener(move |app, _, _, cx| run(app, cx)))
+}
+
+fn primary(d: Stateful<Div>) -> Stateful<Div> {
+    d.bg(rgb(GOLD)).text_color(rgb(BG)).font_weight(FontWeight::SEMIBOLD)
+}
+
+fn secondary(d: Stateful<Div>) -> Stateful<Div> {
+    d.bg(rgb(0x22242a)).border_1().border_color(rgb(0x393c44))
+}
+
+pub(crate) enum Field {
+    SingleLine(usize),
+    Brief,
+}
+
+pub(crate) fn edit_text(value: &mut String, field: Field, event: &KeyDownEvent, cx: &mut App) {
+    let (limit, multiline) = match field {
+        Field::SingleLine(limit) => (limit, false),
+        Field::Brief => (10_000, true),
+    };
+    let key = &event.keystroke;
+    let more = match (key.modifiers.control, key.key.as_str()) {
+        (true, "a") => return value.clear(),
+        (true, "v") => cx.read_from_clipboard().and_then(|item| item.text()),
+        (false, "backspace") => {
+            value.pop();
+            return;
         }
-        let parent = cx.weak_entity();
-        self.studio = Some(cx.new(|cx| crate::studio::Studio::new(parent, self.desk.clone(), window, cx)));
-        cx.notify();
+        (false, "space") => Some(" ".to_string()),
+        (false, "enter") if multiline => Some("\n".into()),
+        (false, _) if !key.modifiers.alt => key.key_char.clone(),
+        _ => None,
+    };
+    if let Some(text) = more {
+        value.extend(
+            text.chars()
+                .filter(|ch| !ch.is_control() || (multiline && *ch == '\n'))
+                .take(limit.saturating_sub(value.chars().count())),
+        );
+    }
+}
+
+impl Clipper {
+    fn header(&self, short: bool, cx: &Context<Self>) -> Div {
+        use Tab::*;
+        let nav = |tab, name: &'static str, path: &'static str| {
+            let on = self.tab == tab;
+            let ink = if on { GOLD } else { MUTED };
+            row()
+                .id(name)
+                .justify_center()
+                .h_full()
+                .gap_2()
+                .px_3()
+                .text_color(rgb(ink))
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .border_b_3()
+                .border_color(if on { rgb(GOLD).into() } else { transparent_black() })
+                .hover(|d| d.bg(rgb(0x212329)))
+                .child(icon(path, 17., ink))
+                .child(name)
+                .on_click(cx.listener(move |app, _, _, cx| app.navigate(tab, cx)))
+        };
+        let brand = row().flex_1().gap_2()
+            .child(div().relative().size(px(27.))
+                .child(svg().data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><path d="M1 14 6 5 16 1 25 7 28 18 18 27 5 23Z"/></svg>"#).size_full().text_color(rgb(GOLD)))
+                .child(svg().data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><path d="M16 1 6 5 1 14 11 11ZM11 11 25 7 20 17Z"/></svg>"#).absolute().inset_0().size_full().text_color(rgb(0xffebad)))
+                .child(svg().data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><path d="M20 17 25 7 28 18 18 27 5 23 18 25Z"/></svg>"#).absolute().inset_0().size_full().text_color(rgb(0xe88724))))
+            .child(div().font_weight(FontWeight::BOLD).text_size(px(21.)).child("Pépite"));
+        let mut tools = row().flex_1().justify_end().gap_2();
+        if self.tab == Library {
+            if let Some(i) = self.library.recordings.iter().position(|r| r.duration >= 0.5) {
+                tools = tools.child(
+                    command("quick", "Last 30s", cx, move |app, cx| app.last_seconds(i, cx))
+                        .text_color(rgb(MUTED))
+                        .px_2(),
+                );
+            }
+            tools =
+                tools.child(
+                    secondary(command("import", "Import", cx, |app, cx| app.import_recording(cx)))
+                        .child(icon("M3 9V5h6l2 2h10v13H3v-4 M2 13h11m-3-3 3 3-3 3", 16., LIGHT)),
+                );
+        } else if self.library.recordings.iter().any(|r| r.live) {
+            tools =
+                tools.child(div().rounded_full().size(px(6.)).bg(rgb(0xff6a69))).child(label("Recording"));
+        }
+        let refresh = command("refresh", "", cx, |app, cx| app.refresh(cx))
+            .px_2()
+            .child(icon("M4 13a8 8 0 1 0 2-6l-2 2 M4 3v6h6", 16., MUTED))
+            .when(self.refreshing.is_some(), |d| d.opacity(0.5));
+        row().h(px(if short {46.} else {60.})).px_5().flex_none()
+            .bg(rgb(0x17181c)).border_b_1().border_color(rgb(LINE))
+            .child(brand).child(row().gap_3().h_full()
+                .child(nav(Library,"Library","M3 4v16 M8 4v16 M13 7v13 M16 4l5 15"))
+                .child(nav(Clip,"Clip","M8 6a3 3 0 1 0-6 0 3 3 0 0 0 6 0 M8 18a3 3 0 1 0-6 0 3 3 0 0 0 6 0 M7 16 20 3 M7 8l13 13"))
+                .child(nav(Studio,"Studio","M3 10h18v11H3Z M3 10 2 6 19 2l1 4Z M7 5l4 3 M13 4l4 3")))
+            .child(tools.child(refresh))
     }
 
     fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         use Action::*;
         let key = ev.keystroke.key.as_str();
         let m = ev.keystroke.modifiers;
-        if m.alt || m.platform {
+        if m.platform {
+            return;
+        }
+        if self.close_warning.is_some() {
+            if matches!(key, "escape" | "enter") {
+                self.close_warning = None;
+                cx.notify();
+            }
+            return;
+        }
+        if m.control && matches!(key, "w" | "q") {
+            if self.can_close(cx) {
+                window.remove_window()
+            }
+            return;
+        }
+        if m.control && !m.alt {
+            match key {
+                "1" => return self.navigate(Tab::Library, cx),
+                "2" => return self.navigate(Tab::Clip, cx),
+                "3" => return self.navigate(Tab::Studio, cx),
+                "i" if !self.studio.read(cx).busy() => return self.import_recording(cx),
+                "g" if self.tab == Tab::Clip => return self.sync_log(cx),
+                _ => {}
+            }
+        }
+        if m.alt && key == "f10" && !ev.is_held && !self.studio.read(cx).busy() {
+            if let Some(i) = self.library.recordings.iter().position(|r| r.duration >= 0.5) {
+                self.last_seconds(i, cx);
+            }
+            return;
+        }
+        if key == "escape" && self.ingest.dismiss(self.tab) {
+            cx.notify();
+            return;
+        }
+        if self.tab == Tab::Studio {
+            self.studio.update(cx, |studio, cx| studio.key(ev, window, cx));
+            return;
+        }
+        if self.tab == Tab::Library {
+            self.library_key(ev, cx);
+            return;
+        }
+        if self.naming {
+            if matches!(key, "enter" | "escape") {
+                self.naming = false;
+            } else if let Some(r) = &mut self.current {
+                edit_text(&mut r.draft.title, Field::SingleLine(100), ev, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if m.alt {
             return;
         }
         let action = match (m.control, key) {
-            (true, "q" | "w") => return window.remove_window(),
-            (true, "2") => return self.library(window, cx),
             (true, "enter") => Export,
             (true, "z") => Undo,
             (false, "space") => Toggle,
@@ -142,7 +303,8 @@ impl Clipper {
             (false, "i") => MarkIn,
             (false, "o") => MarkOut,
             (false, "b") => Last30,
-            (false, "escape") => Clear,
+            (false, "c") => MarkMoment,
+            (false, "escape") => return self.navigate(Tab::Library, cx),
             (false, "e") => ChooseMode(Mode::Exact),
             (false, "f") => ChooseMode(Mode::Fast),
             (false, "p") => Preview,
@@ -157,53 +319,13 @@ impl Clipper {
         }
     }
 
-    fn recording_row(&self, i: usize, cx: &Context<Self>) -> Stateful<Div> {
-        let r = &self.library.recordings[i];
-        let active = self.current.as_ref().is_some_and(|v| v.recording.part == r.part);
-        let part = if r.part.index > 0 { format!("  ·  Part {}", r.part.index + 1) } else { String::new() };
-        let game = r.place.as_ref().unwrap_or(&r.game);
-        row()
-            .id(("recording", i))
-            .w_full()
-            .h(px(61.))
-            .gap_3()
-            .pr_4()
-            .cursor_pointer()
-            .bg(rgb(if active { 0x302b22 } else { PANEL }))
-            .when(!active, |d| d.hover(|d| d.bg(rgb(HOVER))))
-            .child(div().w(px(3.)).h_full().when(active, |d| d.bg(rgb(GOLD))))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .when(active, |d| d.text_color(rgb(GOLD)))
-                            .truncate()
-                            .child(r.title.clone()),
-                    )
-                    .child(label(format!("{game}{part}")).truncate()),
-            )
-            .child(if r.live { label("LIVE").text_color(rgb(0xff8181)) } else { label(clock(r.duration)) })
-            .when(
-                r.duration > 0. && (!active || self.current.as_ref().is_some_and(|r| r.error.is_some())),
-                |d| {
-                    d.on_click(cx.listener(move |app, _, _, cx| {
-                        app.notice.clear();
-                        app.open(Some(i), cx)
-                    }))
-                },
-            )
-    }
-
     fn moment_row(review: &Review, i: usize, cx: &Context<Self>) -> Stateful<Div> {
         let moment = &review.game.moments[i];
         let selected = review.selected == Some(i);
         row()
             .id(("moment", i))
             .w_full()
-            .h(px(55.))
+            .h(px(48.))
             .pl_4()
             .pr_3()
             .gap_3()
@@ -236,87 +358,115 @@ impl Clipper {
             )
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> Div {
-        let n = self.library.recordings.len();
-        let moments = self.current.as_ref().map_or(0, |r| r.game.moments.len());
+    fn sidebar(&self, r: &Review, compact: bool, cx: &Context<Self>) -> Div {
+        let moments = r.visible_moments().collect::<Vec<_>>();
+        let mut filters = row().gap_1().px_3().pb_1();
+        for (text, kind) in [("All", None), ("Kills", Some("kill")), ("Tags", Some("tag"))] {
+            filters = filters.child(
+                command(text, text, cx, move |app, cx| {
+                    if let Some(review) = &mut app.current {
+                        review.filter = kind;
+                        review.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        cx.notify();
+                    }
+                })
+                .h(px(25.))
+                .px_2()
+                .text_size(px(12.))
+                .when(r.filter == kind, |d| d.bg(rgb(HOVER)))
+                .when(r.filter != kind, |d| d.text_color(rgb(MUTED))),
+            );
+        }
         let mut side = div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(288.))
+            .w(px(if compact { 244. } else { 278. }))
             .h_full()
             .bg(rgb(PANEL))
-            .border_r_1()
+            .border_1()
             .border_color(rgb(LINE))
-            .child(heading("Recordings", n));
-        if n == 0 {
-            side = side.child(
-                label(if self.refreshing.is_some() { "Loading…" } else { "No recordings" }).px_4().pb_4(),
+            .rounded_lg()
+            .overflow_hidden()
+            .child(
+                row()
+                    .h(px(40.))
+                    .flex_none()
+                    .px_3()
+                    .gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Moments"))
+                    .child(label(moments.len().to_string()).flex_1())
+                    .child(
+                        button(cx, "‹", "", Action::Next(true), r.neighbor(true).is_some()).px_2().h(px(24.)),
+                    )
+                    .child(
+                        button(cx, "›", "", Action::Next(false), r.neighbor(false).is_some())
+                            .px_2()
+                            .h(px(24.)),
+                    ),
             );
+        if !r.game.moments.is_empty() {
+            side = side.child(filters);
+        }
+        if let Some(error) = &r.moments_error {
+            side = side.child(label(error.clone()).px_3());
+        }
+        if moments.is_empty() {
+            side = side.child(
+                label(if r.timeline.is_some() {
+                    "Reading game events…"
+                } else if r.filter.is_some() {
+                    "No matching moments"
+                } else {
+                    "No moments yet. Use I and O to mark your cut."
+                })
+                .px_3()
+                .py_2()
+                .flex_1(),
+            );
+            if r.recording.imported && !r.recording.synced {
+                side = side.child(
+                    secondary(command("sync-log", "Sync WoW log", cx, |app, cx| app.sync_log(cx))).m_2(),
+                );
+            }
         } else {
             side = side.child(
                 uniform_list(
-                    "recordings",
-                    n,
-                    cx.processor(|app, range: std::ops::Range<usize>, _, cx| {
-                        range.map(|i| app.recording_row(i, cx)).collect()
+                    "moments",
+                    moments.len(),
+                    cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
+                        let review = app.current.as_ref().unwrap();
+                        range.map(|i| Self::moment_row(review, moments[i], cx)).collect()
                     }),
                 )
-                .h(px((n.min(4) * 61) as f32))
-                .max_h(relative(0.36)),
+                .track_scroll(&r.scroll)
+                .flex_1()
+                .min_h_0(),
+            );
+            side = side.child(
+                button(cx, "Mark this play", "C", Action::MarkMoment, r.selected.is_some())
+                    .mx_2()
+                    .my_2()
+                    .h(px(29.))
+                    .justify_center()
+                    .text_color(rgb(GOLD))
+                    .bg(rgb(0x342c1c)),
             );
         }
-        let can_jump = |back| self.current.as_ref().is_some_and(|r| r.neighbor(back).is_some());
-        let moment_header = heading("Moments", moments).when(moments > 0, |d| {
-            d.gap_2().child(
-                row()
-                    .flex_1()
-                    .justify_end()
-                    .gap_1()
-                    .child(
-                        button(cx, "Prev", "⇧N", Action::Next(true), can_jump(true))
-                            .px_2()
-                            .h(px(26.))
-                            .text_size(px(12.)),
-                    )
-                    .child(
-                        button(cx, "Next", "N", Action::Next(false), can_jump(false))
-                            .px_2()
-                            .h(px(26.))
-                            .text_size(px(12.)),
-                    ),
-            )
-        });
-        side = side.child(div().mt_2().border_t_1().border_color(rgb(LINE)).child(moment_header));
-        if let Some(review) = &self.current {
-            if let Some(error) = &review.moments_error {
-                side = side.child(label(error.clone()).px_4().pb_2());
-            }
-            if moments == 0 {
-                side = side.child(
-                    label(if review.timeline.is_some() {
-                        "Reading game events…"
-                    } else {
-                        "No markers. Use I and O to mark a clip."
-                    })
-                    .px_4(),
-                );
-            } else {
-                side = side.child(
-                    uniform_list(
-                        "moments",
-                        moments,
-                        cx.processor(|app, range: std::ops::Range<usize>, _, cx| {
-                            let review = app.current.as_ref().unwrap();
-                            range.map(|i| Self::moment_row(review, i, cx)).collect()
-                        }),
-                    )
-                    .track_scroll(&review.scroll)
-                    .flex_1(),
-                );
-            }
-        }
         side
+    }
+
+    fn filmstrip(r: &Review) -> Vec<Poster> {
+        if r.thumbnails.is_empty() {
+            return vec![];
+        }
+        (0..12)
+            .map(|i| {
+                let at = r.view().time((i as f64 + 0.5) / 12.);
+                let index = r.thumbnails.partition_point(|&t| t <= at).saturating_sub(1);
+                Poster::Recording(r.recording.part.clone(), r.recording.first + index)
+            })
+            .collect()
     }
 
     fn scrub(&mut self, x: Pixels, begin: bool, cx: &mut Context<Self>) {
@@ -329,9 +479,9 @@ impl Clipper {
             let at = view.time(ratio as f64);
             if begin {
                 let tolerance = view.length * (px(7.) / bounds.size.width) as f64;
-                let drag = Drag::hit(r.marks, at, tolerance);
+                let drag = Drag::hit(r.draft.marks, at, tolerance);
                 if !matches!(drag, Drag::Seek) {
-                    r.previous.push(r.marks);
+                    r.draft.previous.push(r.draft.marks);
                 }
                 self.drag = Some(Gesture::Edit(drag));
             }
@@ -346,7 +496,7 @@ impl Clipper {
             };
             r.cancel_probe();
             if let Some(marks) = drag.trim(at) {
-                r.marks = marks;
+                r.draft.marks = marks;
                 self.notice.clear();
             }
             r.seek(at);
@@ -357,7 +507,7 @@ impl Clipper {
     fn trim_timeline(&self, review: &Review, cx: &mut Context<Self>) -> Div {
         let view = review.view();
         let position = review.position();
-        let marks = review.marks;
+        let marks = review.draft.marks;
         let track = self.track.clone();
         let strip = canvas(
             move |bounds, _, _| track.set(bounds),
@@ -366,17 +516,17 @@ impl Clipper {
                     bounds.left()
                         + bounds.size.width * ((time - view.start) / view.length).clamp(0., 1.) as f32
                 };
-                let mut draw = |left, y, width, height, color, radius| {
+                let mut draw = |left, y, width, height, color: Rgba, radius| {
                     let rect = Bounds::new(point(left, bounds.top() + px(y)), size(width, px(height)));
-                    win.paint_quad(fill(rect, rgb(color)).corner_radii(px(radius)));
+                    win.paint_quad(fill(rect, color).corner_radii(px(radius)));
                 };
-                draw(bounds.left(), 9., bounds.size.width, 22., 0x30343d, 4.);
-                draw(bounds.left(), 9., x(position) - bounds.left(), 22., 0x484f5e, 4.);
+                draw(bounds.left(), 0., bounds.size.width, 38., rgba(0x10111578), 4.);
+
                 if let Some(cut) = marks.cut() {
                     let width = x(cut.end()) - x(cut.start());
-                    draw(x(cut.start()), 9., width, 22., 0x6a4c26, 0.);
-                    for y in [9., 29.] {
-                        draw(x(cut.start()), y, width, 2., GOLD, 0.);
+                    draw(x(cut.start()), 0., width, 38., rgba(0xffca5c28), 0.);
+                    for y in [0., 36.] {
+                        draw(x(cut.start()), y, width, 2., rgb(GOLD), 0.);
                     }
                 }
                 for i in 0..=48 {
@@ -387,24 +537,32 @@ impl Clipper {
                         1.,
                         px(1.),
                         if major { 6. } else { 3. },
-                        if major { MUTED } else { 0x525965 },
+                        rgb(if major { MUTED } else { 0x525965 }),
                         0.,
                     );
                 }
                 for t in [marks.start(), marks.cut().map(|c| c.end())].into_iter().flatten() {
                     if view.contains(t) {
-                        draw(x(t) - px(5.), 5., px(10.), 30., GOLD, 3.);
-                        draw(x(t) - px(1.), 14., px(2.), 12., 0x80561d, 1.);
+                        draw(x(t) - px(5.), 0., px(10.), 38., rgb(GOLD), 3.);
+                        draw(x(t) - px(1.), 14., px(2.), 12., rgb(0x80561d), 1.);
                     }
                 }
                 if view.contains(position) {
-                    draw(x(position) - px(1.), 1., px(2.), 37., LIGHT, 0.);
-                    draw(x(position) - px(5.), 0., px(10.), 6., LIGHT, 2.);
+                    draw(x(position) - px(1.), 1., px(2.), 37., rgb(LIGHT), 0.);
+                    draw(x(position) - px(5.), 0., px(10.), 6., rgb(LIGHT), 2.);
                 }
             },
         )
+        .absolute()
+        .inset_0()
         .size_full();
+        let images = Self::filmstrip(review);
+        let film = row()
+            .size_full()
+            .bg(rgb(PANEL))
+            .children(images.iter().map(|key| self.photo(key).rounded_none().flex_1().h_full()));
         div()
+            .flex_none()
             .px_1()
             .on_scroll(cx.listener(|app, ev: &ScrollEvent, _, cx| {
                 let bounds = app.track.get();
@@ -420,25 +578,35 @@ impl Clipper {
                 MouseButton::Left,
                 cx.listener(|app, ev: &MouseDownEvent, _, cx| {
                     if ev.modifiers.shift || ev.position.y >= app.track.get().bottom() {
-                        let zoom = app.current.as_ref().and_then(|r| r.zoom);
+                        let zoom = app.current.as_ref().and_then(|r| r.draft.zoom);
                         app.drag = zoom.map(|origin| Gesture::Pan { origin, down_x: ev.position.x });
                     } else {
                         app.scrub(ev.position.x, true, cx);
                     }
                 }),
             )
-            .child(div().h(px(38.)).cursor_pointer().child(strip))
+            .child(
+                div()
+                    .relative()
+                    .h(px(38.))
+                    .rounded_md()
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .child(film)
+                    .child(strip),
+            )
             .child(
                 row()
                     .justify_between()
-                    .when(review.zoom.is_some(), |d| d.cursor_grab())
+                    .when(review.draft.zoom.is_some(), |d| d.cursor_grab())
                     .children((0..=4).map(|i| label(clock(view.time(i as f64 / 4.))))),
             )
     }
 
     fn editor(&self, r: &Review, window: &Window, cx: &mut Context<Self>) -> Div {
         use Action::*;
-        let compact = window.viewport_size().width < px(1140.);
+        let short = window.viewport_size().height < px(690.);
+        let compact = short || window.viewport_size().width < px(1140.);
         let mut viewer = row().relative().flex_1().min_h_0().w_full().justify_center().bg(rgb(0x08090a));
         let ready = r.error.is_none() && r.frame.is_some();
         let playing = r.frame.as_ref().is_some_and(|f| !f.paused);
@@ -452,8 +620,8 @@ impl Clipper {
         } else {
             viewer = viewer.child(label("Opening recording…"));
         }
-        let cut = r.marks.cut();
-        let range = match (r.marks.start(), cut) {
+        let cut = r.draft.marks.cut();
+        let range = match (r.draft.marks.start(), cut) {
             (_, Some(c)) => {
                 format!("{}  to  {}    ·    {:.1} s", precise(c.start()), precise(c.end()), c.length())
             }
@@ -464,71 +632,147 @@ impl Clipper {
         let control = |title, key, action| {
             button(cx, title, hint(key), action, ready).h(px(29.)).px_2().text_size(px(13.))
         };
-        let controls = row()
-            .gap_2()
-            .child(div().mr_1().font_weight(FontWeight::SEMIBOLD).child("Video"))
+        let mut toolbar = row()
+            .gap_3()
+            .flex_none()
+            .h(px(if short { 39. } else { 50. }))
             .child(
-                row()
-                    .gap_1()
-                    .child(control("−10s", "J", Step(-10.)))
-                    .child(control(if playing { "Pause" } else { "Play" }, "Space", Toggle).bg(rgb(0x3c414c)))
-                    .child(control("+10s", "L", Step(10.))),
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(17.))
+                    .child(r.recording.place.clone().unwrap_or_else(|| r.recording.label())),
             )
+            .child(
+                label(if r.recording.place.is_some() {
+                    format!("{}  ·  {}", r.recording.label(), r.recording.game)
+                } else {
+                    r.recording.game.clone()
+                })
+                .min_w_0()
+                .truncate()
+                .flex_1(),
+            );
+        if r.recording.can_keep() && cut.is_some() {
+            toolbar = toolbar.child(
+                button(
+                    cx,
+                    if self.keeping.is_some() { "Keeping…" } else { "Keep range" },
+                    "",
+                    Keep,
+                    self.keeping.is_none(),
+                )
+                .bg(rgb(BG))
+                .text_color(rgb(MUTED)),
+            );
+        }
+        toolbar = toolbar
+            .child(button(cx, "Undo", hint("Ctrl Z"), Undo, !r.draft.previous.is_empty()).px_2().bg(rgb(BG)));
+        let player = row()
+            .h(px(if short { 36. } else { 44. }))
+            .flex_none()
+            .gap_2()
+            .px_2()
+            .bg(rgb(PANEL))
+            .child(control("−10s", "", Step(-10.)).bg(rgb(PANEL)))
+            .child(control(if playing { "Pause" } else { "Play" }, "", Toggle))
+            .child(control("+10s", "", Step(10.)).bg(rgb(PANEL)))
             .child(
                 row()
                     .gap_2()
                     .flex_1()
                     .justify_center()
-                    .child(
-                        div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(precise(r.position())),
-                    )
-                    .when(!compact, |d| d.child(label(format!("/  {}", precise(r.recording.duration))))),
+                    .child(div().font_weight(FontWeight::MEDIUM).child(precise(r.position())))
+                    .child(label(format!("/  {}", clock(r.recording.duration)))),
             )
-            .when(r.recording.duration > 60. || r.zoom.is_some(), |d| {
-                d.child(
-                    control(if r.zoom.is_some() { "Show all" } else { "Zoom" }, "Z", Zoom)
-                        .bg(rgb(PANEL))
-                        .text_color(rgb(0xabc8f6)),
-                )
-            })
-            .child(
-                row()
-                    .gap_1()
-                    .child(control("Set in", "I", MarkIn))
-                    .child(control("Set out", "O", MarkOut))
-                    .child(control("Last 30s", "B", Last30)),
-            );
-        let mode_button = |mode, title, key| {
-            control(title, key, ChooseMode(mode))
-                .bg(rgb(BG))
-                .text_color(rgb(MUTED))
-                .when(self.mode == mode, |d| d.text_color(rgb(LIGHT)).bg(rgb(0x3b414d)))
-        };
-        let modes = row()
-            .rounded_md()
-            .p(px(2.))
-            .bg(rgb(BG))
-            .child(mode_button(Mode::Exact, "Exact cut", "E"))
-            .child(mode_button(Mode::Fast, "Fast copy", "F"));
-        let selection = row()
-            .gap_2()
+            .child(control("Last 30s", "B", Last30).bg(rgb(PANEL)));
+        let upper = row()
             .flex_1()
-            .min_w_0()
-            .justify_center()
+            .min_h_0()
+            .gap_4()
+            .items_stretch()
             .child(
                 div()
-                    .text_size(px(13.))
-                    .truncate()
-                    .text_color(rgb(if r.marks.start().is_some() { GOLD } else { MUTED }))
-                    .child(range),
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .child(viewer)
+                    .child(player),
             )
-            .when(r.marks.start().is_some(), |d| {
-                d.child(control("Clear", "Esc", Clear).bg(rgb(PANEL)).text_color(rgb(MUTED)))
-            });
+            .child(self.sidebar(r, compact, cx));
+        let controls = row()
+            .gap_2()
+            .h(px(34.))
+            .flex_none()
+            .child(div().mr_1().font_weight(FontWeight::SEMIBOLD).child("Video trim"))
+            .when(r.recording.duration > 60. || r.draft.zoom.is_some(), |d| {
+                d.child(
+                    control(if r.draft.zoom.is_some() { "Show all" } else { "Zoom" }, "Z", Zoom)
+                        .bg(rgb(BG))
+                        .text_color(rgb(MUTED)),
+                )
+            })
+            .child(div().flex_1())
+            .when(r.draft.marks.start().is_some(), |d| {
+                d.child(control("Return to cut", "", Return).bg(rgb(BG)).text_color(rgb(GOLD)))
+            })
+            .child(control("Set start", "I", MarkIn))
+            .child(control("Set end", "O", MarkOut));
+        let modes = row().gap_1().rounded_md().p(px(2.)).bg(rgb(BG)).children(
+            [(Mode::Exact, "Exact cut", "E"), (Mode::Fast, "Fast copy", "F")].map(|(mode, title, key)| {
+                control(title, key, ChooseMode(mode))
+                    .bg(rgb(BG))
+                    .text_color(rgb(MUTED))
+                    .when(self.mode == mode, |d| d.bg(rgb(0x363942)).text_color(rgb(LIGHT)))
+            }),
+        );
+        let name = if self.naming {
+            format!("{}│", r.draft.title)
+        } else if r.draft.title.is_empty() {
+            "Name clip".into()
+        } else {
+            r.draft.title.clone()
+        };
         let actions = row()
             .gap_2()
+            .flex_none()
+            .pt_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(if r.draft.marks.start().is_some() { GOLD } else { MUTED }))
+                            .child(range),
+                    )
+                    .when(self.mode == Mode::Fast, |d| {
+                        d.child(label("Fast copy can include footage outside the marks.").truncate())
+                    }),
+            )
+            .when(r.draft.marks.start().is_some(), |d| {
+                d.child(control("Clear", "", Clear).bg(rgb(BG)).text_color(rgb(MUTED)))
+            })
+            .when(cut.is_some(), |d| {
+                d.child(
+                    command("name-clip", name, cx, |app, cx| {
+                        app.naming = true;
+                        cx.notify()
+                    })
+                    .max_w(px(if compact { 110. } else { 185. }))
+                    .truncate()
+                    .text_color(rgb(if self.naming { GOLD } else { MUTED }))
+                    .bg(rgb(PANEL)),
+                )
+            })
             .child(modes)
-            .child(selection)
             .child(
                 button(
                     cx,
@@ -554,123 +798,86 @@ impl Clipper {
             .size_full()
             .flex()
             .flex_col()
-            .child(viewer)
-            .when(!r.game.moments.is_empty() || !r.game.activity.is_empty(), |d| {
-                d.child(self.game_overview(r, window, cx))
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .py_2()
-                    .px_4()
-                    .bg(rgb(PANEL))
-                    .flex_none()
-                    .child(controls)
-                    .child(self.trim_timeline(r, cx))
-                    .child(actions)
-                    .when(self.mode == Mode::Fast, |d| {
-                        d.child(
-                            label(
-                                "Fast copy can include footage outside the marks. Preview before you export.",
-                            )
-                            .text_color(rgb(GOLD)),
-                        )
-                    }),
-            )
+            .px(px(if compact { 18. } else { 28. }))
+            .pb(px(if short { 8. } else { 15. }))
+            .child(toolbar)
+            .child(upper)
+            .child(self.game_overview(r, window, cx))
+            .child(controls)
+            .child(self.trim_timeline(r, cx))
+            .child(actions)
+    }
+
+    fn close_dialog(&self, warning: &'static str, cx: &Context<Self>) -> Div {
+        let cancel = primary(command("cancel-close", "Keep editing", cx, |app, cx| {
+            app.close_warning = None;
+            cx.notify();
+        }));
+        let discard = row()
+            .id("discard-close")
+            .rounded_md()
+            .h(px(32.))
+            .px_3()
+            .cursor_pointer()
+            .text_color(rgb(0xff9d98))
+            .hover(|d| d.bg(rgb(HOVER)))
+            .child("Discard and close")
+            .on_click(|_, w, _| w.remove_window());
+        row().absolute().inset_0().occlude().justify_center().bg(rgba(0x040507b8)).child(
+            div()
+                .w(px(416.))
+                .rounded_xl()
+                .border_1()
+                .border_color(rgb(LINE))
+                .p_5()
+                .bg(rgb(PANEL))
+                .child(div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child("Close Pépite?"))
+                .child(div().mt_2().child(warning))
+                .child(label("Saved clips and projects stay in Library."))
+                .child(row().mt_5().gap_3().justify_end().child(discard).child(cancel)),
+        )
+    }
+
+    fn status(&self, cx: &Context<Self>) -> Option<Div> {
+        let message = match &self.notice {
+            Notice::Idle => return None,
+            Notice::Saving => "Saving clip…",
+            Notice::Message(text) | Notice::Saved { message: text, .. } => text,
+        };
+        let mut line = row()
+            .gap_2()
+            .flex_none()
+            .px_4()
+            .py_1()
+            .bg(rgb(PANEL))
+            .child(div().flex_1().min_w_0().truncate().child(message.to_owned()));
+        if let Notice::Saved { file, showing, .. } = &self.notice {
+            let new = file.clone();
+            let add = file.clone();
+            line = line
+                .child(button(cx, "Show in folder", "S", Action::ShowInFolder, showing.is_none()))
+                .child(command("saved-project", "New montage", cx, move |app, cx| {
+                    app.compose(Target::New, vec![new.clone()], cx)
+                }));
+            if self.studio.read(cx).active().is_some() {
+                line = line.child(secondary(command("add-saved", "Add to montage", cx, move |app, cx| {
+                    app.compose(Target::Active, vec![add.clone()], cx)
+                })));
+            }
+        }
+        Some(line.when(!self.notice.saving(), |d| {
+            d.child(command("dismiss", "×", cx, |app, cx| {
+                app.notice.clear();
+                cx.notify()
+            }))
+        }))
     }
 }
 
 impl Render for Clipper {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(studio) = &self.studio {
-            return div().size_full().child(studio.clone()).into_any_element();
-        }
-        let mut header = row()
-            .h(px(55.))
-            .flex_none()
-            .px_4()
-            .gap_3()
-            .bg(rgb(PANEL))
-            .border_b_1()
-            .border_color(rgb(LINE))
-            .child(div().text_size(px(22.)).text_color(rgb(GOLD)).child("◆"))
-            .child(div().font_weight(FontWeight::BOLD).text_size(px(19.)).child("Pépite"))
-            .child(label("/  Clipper"));
-        if let Some(r) = &self.current {
-            header = header.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_center()
-                    .child(format!("{}    ·    {}", r.recording.game, r.recording.title)),
-            );
-        } else {
-            header = header.child(div().flex_1());
-        }
-        header = header
-            .child(
-                row()
-                    .id("library")
-                    .h(px(33.))
-                    .px_3()
-                    .gap_2()
-                    .bg(rgb(HOVER))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|d| d.bg(rgb(0x40434b)))
-                    .child("Library")
-                    .child(label(format!("{}", self.library.clips.len())))
-                    .on_click(cx.listener(|app, _, w, cx| app.library(w, cx))),
-            )
-            .child(button(
-                cx,
-                "Refresh",
-                "R",
-                Action::Refresh,
-                self.refreshing.is_none() && !self.notice.saving(),
-            ));
-        let mut body = div().flex_1().min_w_0().flex().flex_col();
-        if let Some(error) = &self.error {
-            body = body.child(div().p_3().bg(rgb(0x492525)).child(error.clone()));
-        }
-        let status = match &self.notice {
-            Notice::Idle => None,
-            Notice::Saving => Some("Saving clip…"),
-            Notice::Message(message) | Notice::Saved { message, .. } => Some(message.as_str()),
-        };
-        if let Some(status) = status {
-            let mut banner = row()
-                .flex_none()
-                .gap_2()
-                .px_4()
-                .py_2()
-                .bg(rgb(PANEL))
-                .child(div().flex_1().min_w_0().child(status.to_owned()));
-            if let Notice::Saved { showing, .. } = &self.notice {
-                banner =
-                    banner.child(button(cx, "Show in folder", "S", Action::ShowInFolder, showing.is_none()));
-            }
-            body = body.child(banner);
-        }
-        body = if let Some(r) = &self.current {
-            if let Some(error) = &r.preview_error {
-                body = body.child(div().p_3().bg(rgb(0x492525)).child(error.clone()));
-            }
-            body.child(self.editor(r, window, cx))
-        } else {
-            let message = if self.refreshing.is_some() {
-                "Loading recordings…"
-            } else if self.error.is_some() {
-                "Refresh when the service is running."
-            } else {
-                "Import a recording with pepite open or try a sample with pepite desktop --sample"
-            };
-            body.child(row().flex_1().justify_center().child(message))
-        };
-        div()
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let short = w.viewport_size().height < px(690.);
+        let mut root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -682,10 +889,13 @@ impl Render for Clipper {
             .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
                 if !ev.dragging() {
                     app.drag = None;
+                    app.browser.scrubbing = false;
                 } else if matches!(app.drag, Some(Gesture::Game { .. })) {
                     app.drag_game(ev.position, false, window, cx);
                 } else if app.drag.is_some() {
                     app.scrub(ev.position.x, false, cx);
+                } else if app.browser.scrubbing {
+                    app.scrub_saved(ev.position.x, cx);
                 }
             }))
             .on_mouse_up(
@@ -693,11 +903,76 @@ impl Render for Clipper {
                 cx.listener(|app, ev: &MouseUpEvent, window, cx| {
                     app.drag_game(ev.position, true, window, cx);
                     app.drag = None;
+                    app.browser.scrubbing = false
                 }),
             )
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|app, _, _, _| app.drag = None))
-            .child(header)
-            .child(row().flex_1().min_h_0().items_stretch().child(self.sidebar(cx)).child(body))
-            .into_any_element()
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|app, _, _, _| {
+                    app.drag = None;
+                    app.browser.scrubbing = false
+                }),
+            )
+            .on_drop(cx.listener(|app, files: &ExternalPaths, _, cx| {
+                if app.close_warning.is_some() {
+                    return;
+                }
+                if let [file] = files.paths() {
+                    app.drop_recording(file.clone(), cx);
+                } else {
+                    app.notice = Notice::Message("Drop one MP4 or MKV at a time.".into());
+                    cx.notify();
+                }
+            }))
+            .child(self.header(short, cx));
+        if let Some(error) = &self.error {
+            root = root.child(div().px_4().py_2().bg(rgb(0x492525)).child(error.clone()));
+        }
+        if self.tab != Tab::Studio {
+            root = root.children(self.status(cx));
+        }
+        root = root.children(self.ingest_panel(cx));
+        let body = div().flex().flex_col().flex_1().min_h_0().w_full();
+        let body = match self.tab {
+            Tab::Library if !self.browser.loaded => {
+                body.items_center().justify_center().child(label(if self.error.is_some() {
+                    "Refresh when the Pépite service is running."
+                } else {
+                    "Opening Library…"
+                }))
+            }
+            Tab::Library => body.child(self.library_view(w, cx)),
+            Tab::Clip => {
+                if let Some(r) = &self.current {
+                    let keys = Self::filmstrip(r);
+                    self.load_posters(keys, cx);
+                    let r = self.current.as_ref().unwrap();
+                    body.when_some(r.preview_error.as_ref(), |d, e| {
+                        d.child(div().p_2().bg(rgb(0x492525)).child(e.clone()))
+                    })
+                    .child(self.editor(r, w, cx))
+                } else {
+                    body.child(self.empty_library(
+                        "Choose a recording",
+                        "Import an MP4 or MKV to mark your first cut.",
+                        cx,
+                    ))
+                }
+            }
+            Tab::Studio => {
+                let studio = self.studio.read(cx);
+                if studio.active().is_some() || studio.busy() || !studio.message().is_empty() {
+                    body.child(self.studio.clone())
+                } else {
+                    body.child(self.empty_library(
+                        "Create a montage",
+                        "Choose clips in Library or reopen a project.",
+                        cx,
+                    ))
+                }
+            }
+        };
+        root.child(body)
+            .when_some(self.close_warning, |root, warning| root.child(self.close_dialog(warning, cx)))
     }
 }

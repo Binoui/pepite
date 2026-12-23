@@ -37,24 +37,30 @@ def clipper(desk, tmp_path, *, video=True):
                 subprocess.run(["xdotool", "mousemove", "--window", window, str(x), str(y), *actions],
                                env=env, check=True)
 
-            window = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name", "Clipper"],
+            window = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name", "Library$"],
                                              env=env, timeout=20).splitlines()[0].decode()
             subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
 
             def frame():
-                data = subprocess.check_output(["magick", "import", "-window", window, "-crop", "480x270+550+160",
+                data = subprocess.check_output(["magick", "import", "-window", window, "-crop", "440x240+250+170",
                                                 "-format", "%k %#", "info:"], env=env, timeout=5)
                 count, signature = data.split()
                 return signature if int(count) > 500 else None
 
-            def pixel(x=730):
-                rgb = subprocess.check_output(["magick", "import", "-window", window, "-crop", f"1x1+{x}+250",
+            def pixel(x=450, y=250):
+                rgb = subprocess.check_output(["magick", "import", "-window", window, "-crop", f"1x1+{x}+{y}",
                                                "-depth", "8", "rgb:-"], env=env, timeout=5)
                 return dominant(rgb)
 
+            def showing(tab):
+                title = subprocess.check_output(["xdotool", "getwindowname", window], env=env, timeout=5)
+                return title.strip().endswith(tab.encode())
+
             if video:
+                keys("ctrl+2")
+                wait_until(lambda: showing("Clip"))
                 wait_for_frame(frame)
-            yield keys, frame if video else pixel, mouse
+            yield keys, frame if video else pixel, mouse, showing
         finally:
             app.terminate()
             app.wait(timeout=5)
@@ -74,7 +80,7 @@ def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(desk, media,
     playlist = session / "index.m3u8"
     playlist.write_text(playlist.read_text().replace("#EXT-X-ENDLIST", ""))
     (desk.root / ".live").write_text(session.name)
-    with clipper(desk, tmp_path) as (keys, frame, _):
+    with clipper(desk, tmp_path) as (keys, frame, _, _):
         keys("l", "l", "l")
         time.sleep(0.5)
         edge = frame()
@@ -82,14 +88,39 @@ def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(desk, media,
         wait_for_frame(frame, edge)
 
 
+def test_keep_and_reopen_a_named_cut(desk, media, tmp_path):
+    source = use_media(media, desk.root)
+    with clipper(desk, tmp_path) as (keys, frame, mouse, showing):
+        keys("Right", "Right", "i", "l", "o", "ctrl+q", "Escape")
+        assert showing("Clip")
+        mouse(1054, 84, "click", "1")
+        wait_until(lambda: list(desk.root.glob("*/keep")))
+        mouse(745, 768, "click", "1")
+        keys("w", "i", "n", "Return", "ctrl+Return")
+        wait_until(lambda: list(desk.inbox.glob("*_win-*.json")))
+        keys("ctrl+z", "ctrl+1")
+        wait_until(lambda: showing("Library"))
+        wait_for_frame(frame)
+        mouse(202, 677, "click", "1")
+        wait_until(lambda: showing("Clip"))
+        mouse(745, 768, "click", "1")
+        keys("ctrl+a", "a", "l", "t", "Return", "ctrl+Return")
+        wait_until(lambda: list(desk.inbox.glob("*_alt-*.json")))
+    clips = [json.loads(sidecar.read_text()) for sidecar in inbox_metadata(desk)]
+    assert {clip["note"] for clip in clips} == {"win", "alt"}
+    for clip in clips:
+        assert clip["session"] == source.name
+        assert (clip["start"], clip["end"]) == pytest.approx((2, 12), abs=0.1)
+
+
 def test_zoom_and_scrub_outside_timeline(desk, media, tmp_path):
     use_media(media, desk.root)
-    with clipper(desk, tmp_path) as (keys, _, mouse):
-        mouse(764, 716, "click", "4")
-        mouse(500, 716, "mousedown", "1")
-        mouse(764, 600, "mouseup", "1")
+    with clipper(desk, tmp_path) as (keys, _, mouse, _):
+        mouse(620, 706, "click", "4")
+        mouse(280, 706, "mousedown", "1")
+        mouse(620, 600, "mouseup", "1")
         keys("i")
-        mouse(1210, 716, "click", "1")
+        mouse(1195, 706, "click", "1")
         keys("o", "ctrl+Return")
         wait_until(lambda: inbox_metadata(desk))
     [sidecar] = inbox_metadata(desk)
@@ -101,10 +132,10 @@ def test_zoom_and_scrub_outside_timeline(desk, media, tmp_path):
 def test_game_overview_keeps_full_part_when_trimming(desk, media, tmp_path):
     use_media(media, desk.root)
     CombatLog(desk.logs, T0 - 5).kill(T0 + 18, foe("Vexen")).taken(T0 + 8, 3200).write()
-    with clipper(desk, tmp_path) as (keys, _, mouse):
+    with clipper(desk, tmp_path) as (keys, _, mouse, _):
         keys("Right", "Right", "i")
-        mouse(315, 716, "click", "--repeat", "6", "4")
-        mouse(1010, 573, "click", "1")
+        mouse(41, 706, "click", "--repeat", "6", "4")
+        mouse(924, 577, "click", "1")
         keys("o", "ctrl+Return")
         wait_until(lambda: inbox_metadata(desk))
     [sidecar] = inbox_metadata(desk)
@@ -116,13 +147,13 @@ def test_game_overview_keeps_full_part_when_trimming(desk, media, tmp_path):
 def test_pan_from_a_game_marker_keeps_playback_and_moves_the_seek_target(desk, media, tmp_path):
     use_media(media, desk.root)
     CombatLog(desk.logs, T0 - 5).kill(T0 + 12, foe("Vexen")).taken(T0 + 8, 3200).write()
-    with clipper(desk, tmp_path) as (keys, _, mouse):
+    with clipper(desk, tmp_path) as (keys, _, mouse, _):
         keys("Right", "Right")
-        mouse(800, 600, "click", "--repeat", "8", "4")
-        mouse(800, 573, "mousedown", "1")
-        mouse(380, 470, "mouseup", "1")
+        mouse(656, 600, "click", "--repeat", "8", "4")
+        mouse(656, 577, "mousedown", "1")
+        mouse(120, 470, "mouseup", "1")
         keys("i")
-        mouse(800, 600, "click", "1")
+        mouse(656, 600, "click", "1")
         keys("o", "ctrl+Return")
         wait_until(lambda: inbox_metadata(desk))
     [sidecar] = inbox_metadata(desk)
@@ -133,12 +164,12 @@ def test_pan_from_a_game_marker_keeps_playback_and_moves_the_seek_target(desk, m
 def test_zoom_keeps_a_marker_under_the_pointer_and_show_all_restores_the_scale(desk, media, tmp_path):
     use_media(media, desk.root)
     CombatLog(desk.logs, T0 - 5).kill(T0 + 18, foe("Vexen")).taken(T0 + 8, 3200).write()
-    with clipper(desk, tmp_path) as (keys, _, mouse):
-        mouse(1005, 573, "click", "--repeat", "8", "4")
-        mouse(1005, 573, "click", "1")
+    with clipper(desk, tmp_path) as (keys, _, mouse, _):
+        mouse(919, 577, "click", "--repeat", "8", "4")
+        mouse(919, 577, "click", "1")
         keys("space", "i")
-        mouse(481, 548, "click", "1")
-        mouse(1080, 600, "click", "1")
+        mouse(224, 552, "click", "1")
+        mouse(1013, 600, "click", "1")
         keys("o", "ctrl+Return")
         wait_until(lambda: inbox_metadata(desk))
     [sidecar] = inbox_metadata(desk)
@@ -150,12 +181,12 @@ def test_zoom_keeps_a_marker_under_the_pointer_and_show_all_restores_the_scale(d
 def test_browsing_moments_preserves_the_zoomed_cut(desk, media, tmp_path):
     use_media(media, desk.root)
     CombatLog(desk.logs, T0 - 5).taken(T0 + 6, 3200).kill(T0 + 20, foe("Vexen")).write()
-    with clipper(desk, tmp_path) as (keys, _, mouse):
-        mouse(590, 604, "click", "1")
+    with clipper(desk, tmp_path) as (keys, _, mouse, _):
+        mouse(388, 604, "click", "1")
         keys("i", "Right", "Right", "o")
-        mouse(574, 716, "click", "--repeat", "8", "4")
+        mouse(375, 706, "click", "--repeat", "8", "4")
         keys("n")
-        mouse(574, 716, "click", "1")
+        mouse(375, 706, "click", "1")
         keys("o", "ctrl+Return")
         wait_until(lambda: inbox_metadata(desk))
     [sidecar] = inbox_metadata(desk)
@@ -166,7 +197,7 @@ def test_browsing_moments_preserves_the_zoomed_cut(desk, media, tmp_path):
 def test_clip_from_second_part(desk, media, tmp_path):
     use_media(media, desk.root, splits=(1,))
     CombatLog(desk.logs, T0 - 5).kill(T0 + 10, foe("Vexen")).write()
-    with clipper(desk, tmp_path) as (keys, frame, _):
+    with clipper(desk, tmp_path) as (keys, frame, _, _):
         keys("Right", "Right", "i", "l", "o")
         keys("p")
         first = wait_for_frame(frame)
@@ -195,6 +226,26 @@ def test_clip_from_second_part(desk, media, tmp_path):
     assert desk.get("/api/state").json()["clips"][0]["file"] == clip.name
 
 
+def test_clip_restores_marks_and_undo_after_changing_parts(desk, media, tmp_path):
+    use_media(media, desk.root, splits=(1,))
+    with clipper(desk, tmp_path) as (keys, frame, mouse, _):
+        keys("Right", "Right", "i", "l", "o", "Right", "o")
+        previous = wait_for_frame(frame)
+        keys("ctrl+1")
+        mouse(1161, 94, "click", "1")
+        mouse(300, 274, "click", "1")
+        wait_for_frame(frame, previous)
+        keys("Right", "i", "ctrl+1")
+        mouse(300, 175, "click", "1")
+        wait_for_frame(frame)
+        keys("ctrl+z", "ctrl+Return")
+        wait_until(lambda: inbox_metadata(desk))
+    [sidecar] = inbox_metadata(desk)
+    meta = json.loads(sidecar.read_text())
+    assert meta["part"] == 1
+    assert (meta["start"], meta["end"]) == pytest.approx((2, 12), abs=0.1)
+
+
 @pytest.mark.parametrize("paired, mode", [(False, "exact"), (True, "exact"), (True, "fast")])
 def test_clip_from_import_after_restart(desk, media, tmp_path, paired, mode):
     desk.start()
@@ -211,7 +262,7 @@ def test_clip_from_import_after_restart(desk, media, tmp_path, paired, mode):
         assert attached.status == 200, attached.body
     desk.stop()
 
-    with clipper(desk, tmp_path) as (keys, _, _):
+    with clipper(desk, tmp_path) as (keys, _, _, _):
         if mode == "fast":
             keys("f")
         keys("Right", "Right", "i", "l", "o", "ctrl+Return")
@@ -251,7 +302,7 @@ def wait_until(predicate):
     pytest.fail("Native editor did not reach the expected state")
 
 
-def test_native_montage(desk, tmp_path):
+def saved_plays(desk):
     desk.inbox.mkdir()
     names = []
     for i, color in enumerate(("red", "green", "blue")):
@@ -266,37 +317,89 @@ def test_native_montage(desk, tmp_path):
         sidecar = clip.with_suffix(".json")
         sidecar.write_text(json.dumps(meta))
         os.utime(sidecar, (T0 + i, T0 + i))
+    return names
 
-    with clipper(desk, tmp_path, video=False) as (keys, pixel, _):
+
+def test_native_montage(desk, tmp_path):
+    blue, green, red = saved_plays(desk)
+
+    with clipper(desk, tmp_path, video=False) as (keys, pixel, mouse, showing):
         def green_library_poster():
-            return pixel(x=110) == "green"
+            return pixel(x=879) == "green"
 
-        keys("ctrl+2")
         wait_until(green_library_poster)
-        keys("ctrl+a", "Return")
-        wait_until(lambda: pixel() == "blue")
+        wait_until(lambda: pixel(390) == "blue")
+        keys("Down", "a", "Up", "a", "Down", "Down", "a", "Up")
+        wait_until(lambda: pixel(390) == "green")
+        keys("ctrl+q", "Escape")
+        mouse(110, 690, "mousedown", "1", "sleep", "0.1")
+        mouse(154, 690, "sleep", "0.1")
+        mouse(470, 690, "sleep", "0.1")
+        mouse(488, 690, "mouseup", "1")
+        keys("Return")
+        wait_until(lambda: showing("Studio") and pixel(450) == "blue")
         keys("alt+Right", "Right", "i", "Escape")
         studio = desk.inbox / "studio"
         wait_until(lambda: list(studio.glob("*/project.json")))
         [project] = studio.glob("*/project.json")
         saved = json.loads(project.read_text())
         cuts = saved["sequence"]
-        assert [cut["file"] for cut in cuts] == [names[1], names[0], names[2]]
+        assert [cut["file"] for cut in cuts] == [red, blue, green]
         assert cuts[1]["start"] == pytest.approx(1, abs=0.1)
         wait_until(green_library_poster)
         keys("ctrl+o")
-        wait_until(lambda: pixel() == "green")
+        wait_until(lambda: showing("Studio") and pixel() == "red")
         keys("space")
-        wait_until(lambda: pixel() == "blue")
-        wait_until(lambda: pixel() == "red")
+        wait_until(lambda: pixel(450) == "blue")
+        wait_until(lambda: pixel() == "green")
         keys("ctrl+Return")
         wait_until(lambda: list((project.parent / "renders").glob("*.mp4")))
         [video] = (project.parent / "renders").glob("*.mp4")
     duration = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                                        "-of", "csv=p=0", str(video)])
     assert float(duration) == pytest.approx(5, abs=0.12)
-    for t, color in [(1, "green"), (2.5, "blue"), (3.5, "red")]:
+    for t, color in [(1, "red"), (2.5, "blue"), (3.5, "green")]:
         rgb = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(video),
                                        "-vf", "scale=1:1", "-frames:v", "1", "-pix_fmt", "rgb24",
                                        "-f", "rawvideo", "-"])
         assert dominant(rgb) == color
+
+
+def test_append_to_active_and_saved_montage(desk, tmp_path):
+    blue, green, red = saved_plays(desk)
+    with clipper(desk, tmp_path, video=False) as (keys, pixel, mouse, showing):
+        wait_until(lambda: pixel() == "blue")
+        keys("a", "Down", "Return")
+        wait_until(lambda: pixel() == "blue" and showing("Studio"))
+        keys("Right", "i", "ctrl+1", "ctrl+q")
+        wait_until(lambda: showing("Studio") and pixel() == "blue")
+        mouse(1161, 605, "click", "1")
+        wait_until(lambda: pixel() == "green")
+        keys("a", "Return")
+        wait_until(lambda: showing("Studio") and pixel() == "green")
+        keys("ctrl+z")
+        wait_until(lambda: pixel() == "blue")
+        keys("ctrl+y")
+        wait_until(lambda: pixel() == "green")
+        mouse(1060, 141, "click", "1")
+        keys("t", "i", "g", "h", "t", "Escape", "Escape")
+        studio = desk.inbox / "studio"
+        wait_until(lambda: list(studio.glob("*/project.json")))
+        [project] = studio.glob("*/project.json")
+        original = json.loads(project.read_text())
+        assert original["brief"] == "tight"
+        assert [c["file"] for c in original["sequence"]] == [blue, green]
+        assert original["sequence"][0]["start"] == pytest.approx(1, abs=0.1)
+        wait_until(lambda: showing("Library"))
+        keys("ctrl+f", "r", "e", "d", "Return")
+        wait_until(lambda: pixel() == "red")
+        keys("a")
+        mouse(978, 616, "click", "1")
+        mouse(1110, 170, "click", "1")
+        wait_until(lambda: showing("Studio") and pixel() == "red")
+        keys("ctrl+s")
+        wait_until(lambda: json.loads(project.read_text())["rev"] == original["rev"] + 1)
+        updated = json.loads(project.read_text())
+        assert updated["brief"] == original["brief"]
+        assert updated["sequence"][:-1] == original["sequence"]
+        assert updated["sequence"][-1]["file"] == red

@@ -1,10 +1,11 @@
+mod ingest;
 use crate::cut::{Cut, Marks};
 use crate::montage::{Segment, Timeline};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Part {
     name: String,
     pub index: usize,
@@ -41,6 +42,24 @@ pub struct Recording {
     pub place: Option<String>,
     pub duration: f64,
     pub live: bool,
+    pub imported: bool,
+    pub synced: bool,
+    pub kept: bool,
+    pub first: usize,
+}
+
+impl Recording {
+    pub fn can_keep(&self) -> bool {
+        !self.kept && !self.part.name.ends_with(".mp4")
+    }
+
+    pub fn label(&self) -> String {
+        if self.part.index == 0 {
+            self.title.clone()
+        } else {
+            format!("{} · Part {}", self.title, self.part.index + 1)
+        }
+    }
 }
 
 #[derive(Default)]
@@ -58,6 +77,8 @@ pub struct Project {
     pub rev: u64,
     pub title: String,
     pub format: String,
+    #[serde(default)]
+    pub brief: String,
     pub clips: Vec<String>,
     pub sequence: Option<Vec<Segment>>,
     pub versions: Vec<String>,
@@ -70,7 +91,7 @@ pub struct Clip {
     #[serde(default)]
     part: usize,
     #[serde(default)]
-    mode: Mode,
+    pub mode: Mode,
     pub start: f64,
     pub end: f64,
     #[serde(default)]
@@ -81,16 +102,40 @@ pub struct Clip {
 }
 
 impl Clip {
+    pub fn source(&self) -> Part {
+        Part { name: self.session.clone(), index: self.part }
+    }
+
+    pub fn title(&self) -> String {
+        if !self.note.trim().is_empty() {
+            return self.note.lines().next().unwrap_or_default().trim().to_owned();
+        }
+        let stem = self.file.trim_end_matches(".mp4");
+        let name = stem.split_once('_').filter(|(date, _)| date.len() == 10).map_or(stem, |(_, label)| label);
+        let mut label = name.replace(['-', '_'], " ");
+        if let Some(first) = label.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        label
+    }
+
+    pub fn duration(&self) -> f64 {
+        self.end - self.start
+    }
+
     pub fn ticks(&self) -> impl Iterator<Item = f64> + '_ {
         self.events.iter().flatten().filter_map(|event| event.get("t")?.as_f64())
     }
 
     pub fn matches(&self, selection: &Selection) -> bool {
-        self.session == selection.part.name
-            && self.part == selection.part.index
-            && self.mode == selection.mode
-            && (self.start - selection.cut.start()).abs() < 0.001
-            && (self.end - selection.cut.end()).abs() < 0.001
+        self.mode == selection.mode && self.covers(&selection.part, selection.cut)
+    }
+
+    pub fn covers(&self, part: &Part, cut: Cut) -> bool {
+        self.session == part.name
+            && self.part == part.index
+            && (self.start - cut.start()).abs() < 0.001
+            && (self.end - cut.end()).abs() < 0.001
     }
 
     pub fn event_count(&self) -> Option<usize> {
@@ -216,6 +261,11 @@ impl Desk {
         struct Session {
             name: String,
             label: Option<String>,
+            #[serde(default)]
+            kept: bool,
+            #[serde(default)]
+            imported: bool,
+            sync: Option<serde::de::IgnoredAny>,
             game: Game,
             parts: Vec<Row>,
         }
@@ -226,6 +276,8 @@ impl Desk {
         #[derive(Deserialize)]
         struct Row {
             part: usize,
+            #[serde(default)]
+            first: usize,
             duration: f64,
             live: bool,
             summary: Summary,
@@ -259,10 +311,19 @@ impl Desk {
                     place: row.summary.places.into_iter().next().map(|p| p.name),
                     duration: row.duration,
                     live: row.live,
+                    imported: session.imported,
+                    synced: session.sync.is_some(),
+                    kept: session.kept,
+                    first: row.first,
                 });
             }
         }
-        let clips = state.clips.into_iter().filter_map(|clip| serde_json::from_value(clip).ok()).collect();
+        let clips = state
+            .clips
+            .into_iter()
+            .filter_map(|clip| serde_json::from_value::<Clip>(clip).ok())
+            .filter(|clip| clip_name(&clip.file) && clip.end > clip.start && clip.start >= 0.)
+            .collect();
         Ok(Library {
             inbox: state.inbox,
             exact_cut: state.exact_cut,
@@ -282,6 +343,15 @@ impl Desk {
 
     pub fn timeline(&self, part: &Part) -> Result<GameTimeline> {
         self.get(&format!("/api/timeline?name={}&part={}", part.name, part.index))
+    }
+
+    pub fn thumbnail_times(&self, part: &Part) -> Result<Vec<f64>> {
+        #[derive(Deserialize)]
+        struct Times {
+            starts: Vec<f64>,
+        }
+        let times: Times = self.get(&format!("/api/part?name={}&part={}", part.name, part.index))?;
+        Ok(times.starts)
     }
 
     fn post<T: serde::de::DeserializeOwned>(&self, path: &str, body: impl Serialize) -> Result<T> {
@@ -313,18 +383,44 @@ impl Desk {
 
     pub fn poster(&self, file: &str) -> Result<Vec<u8>> {
         ensure!(clip_name(file), "Invalid clip");
-        let mut res = self.http.get(format!("{}/poster/{file}.jpg", self.origin)).call()?;
+        self.jpeg(&format!("/poster/{file}.jpg"))
+    }
+
+    pub fn thumbnail(&self, part: &Part, index: usize) -> Result<Vec<u8>> {
+        self.jpeg(&format!("/t/{}/{index}.jpg", part.name))
+    }
+
+    fn jpeg(&self, path: &str) -> Result<Vec<u8>> {
+        let mut res = self.http.get(format!("{}{path}", self.origin)).call()?;
         ensure!(res.status().is_success(), "No poster");
         Ok(res.body_mut().read_to_vec()?)
     }
 
-    pub fn compose(&self, files: &[String], project: Option<&Project>) -> Result<Timeline> {
+    pub fn saved_media(&self, clip: &Clip) -> String {
+        format!("{}/clip/{}", self.origin, clip.file)
+    }
+
+    pub fn project_url(&self, project: &Project) -> String {
+        format!("{}/#studio={}", self.origin, project.id)
+    }
+
+    pub fn keep(&self, selection: &Selection) -> Result<()> {
+        self.post::<serde::de::IgnoredAny>("/api/keep", selection.body())?;
+        Ok(())
+    }
+
+    pub fn durations(&self, files: &[String]) -> Result<std::collections::HashMap<String, f64>> {
         #[derive(Deserialize)]
         struct Sources {
             durations: std::collections::HashMap<String, f64>,
         }
         ensure!(files.iter().all(|f| clip_name(f)), "Invalid clip name");
         let Sources { durations } = self.post("/api/sources", serde_json::json!({"clips": files}))?;
+        Ok(durations)
+    }
+
+    pub fn compose(&self, files: &[String], project: Option<&Project>) -> Result<Timeline> {
+        let durations = self.durations(files)?;
         let cuts = project.and_then(|p| p.sequence.clone()).unwrap_or_else(|| {
             files
                 .iter()
@@ -349,13 +445,29 @@ impl Desk {
         edl
     }
 
-    pub fn save(&self, project: Option<&Project>, title: &str, cuts: &[Segment]) -> Result<Project> {
-        let mut data = serde_json::json!({"title":title,"sequence":cuts});
+    pub fn save(
+        &self,
+        project: Option<&Project>,
+        title: &str,
+        brief: &str,
+        cuts: &[Segment],
+    ) -> Result<Project> {
+        let mut data = serde_json::json!({"title":title,"brief":brief,"sequence":cuts});
         if let Some(p) = project {
             data["id"] = p.id.clone().into();
             data["rev"] = p.rev.into();
         }
         self.post("/api/montage", data)
+    }
+
+    pub fn prompt(&self, project: &Project) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Review {
+            prompt: String,
+        }
+        let review: Review =
+            self.post("/api/prompt", serde_json::json!({"id":project.id,"rev":project.rev}))?;
+        Ok(review.prompt)
     }
 
     pub fn render(&self, project: &Project) -> Result<String> {
@@ -368,8 +480,12 @@ impl Desk {
         Ok(result.file)
     }
 
-    pub fn export(&self, selection: &Selection) -> Result<Clip> {
-        let clip: Clip = self.post("/api/export", selection.body())?;
+    pub fn export(&self, selection: &Selection, title: &str) -> Result<Clip> {
+        let mut body = selection.body();
+        body["label"] = title.into();
+        body["note"] = title.into();
+        let clip: Clip = self.post("/api/export", body)?;
+        ensure!(clip_name(&clip.file), "Invalid exported clip filename");
         ensure!(
             clip.mode == selection.mode,
             "Unexpected export mode. Check the clip before sharing and restart Pépite."
