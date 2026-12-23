@@ -16,8 +16,8 @@ from .config import Config
 
 USAGE = """usage: pepite <command>
   autostart   start the recorder and Pépite in the background (only on $PEPITE_HOST, if set)
-  open        open Clipper in the browser without starting capture (Alt+F10)
-  desktop     open the optional native Clipper without starting capture
+  open        open Pépite without starting capture (Alt+F10)
+  desktop     open Pépite without starting capture
   desktop --sample   try a synthetic WoW double kill in a private desktop window
   tag         tag this moment of the live session, right after a play worth clipping (Alt+F12)
   split       start a new part of the live session; no gap, it is only a mark (Alt+F11)
@@ -25,12 +25,11 @@ USAGE = """usage: pepite <command>
   retag --gameplay  create or refresh local WoW clip companions from logs and addon saves
   setup cs2   install Counter-Strike 2's Game State Integration config
   watch       the recorder itself (autostart runs it as the pepite-recorder service)
-  serve       Pépite's page (autostart runs it as the pepite service)"""
+  serve       Pépite's local API service (autostart runs it as the pepite service)"""
 
 # service -> the command it runs and what it needs from this session besides the settings
 SERVICES = {"pepite-recorder": ("watch", ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "HYPRLAND_INSTANCE_SIGNATURE", "PATH"]),
             "pepite": ("serve", ["PATH"])}
-OLD_SERVICES = ["wow-recorder", "clipdesk"]  # shortcut: their names before the rename; drop once nobody runs them
 
 
 def ask(cfg: Config, path: str, post=False) -> dict:
@@ -46,14 +45,13 @@ def start_unit(unit: str) -> None:
     if subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit]).returncode == 0:
         return
     command, needs = SERVICES[unit]
-    settings = [k for k in os.environ if k.startswith(("PEPITE_", "CLIPDESK_", "GSR_"))]
+    settings = [k for k in os.environ if k.startswith(("PEPITE_", "GSR_"))]
     keep = [x for k in needs + settings if k in os.environ for x in ("-E", k)]
     subprocess.run(["systemd-run", "--user", f"--unit={unit}", "--collect", "-q", *keep,
                     sys.executable, "-m", "pepite", command])
 
 
 def ensure_capture(cfg: Config) -> None:
-    subprocess.run(["systemctl", "--user", "stop", *OLD_SERVICES], stderr=subprocess.DEVNULL)
     for unit in SERVICES:
         start_unit(unit)
     for _ in range(10):
@@ -130,19 +128,10 @@ def main() -> None:
         case ["autostart"]:
             if here(cfg):
                 ensure_capture(cfg)
-        case ["open"]:
-            binary = shutil.which("xdg-open")
-            if not binary:
-                sys.exit("Install xdg-utils to open Clipper with xdg-open.")
-            ensure_editor(cfg)
-            try:
-                subprocess.run([binary, f"http://127.0.0.1:{cfg.port}/#quick"], check=True)
-            except (OSError, subprocess.CalledProcessError) as e:
-                sys.exit(f"Cannot launch xdg-open ({e}).")
-        case ["desktop"] | ["desktop", "--sample"]:
+        case ["open"] | ["desktop"] | ["desktop", "--sample"]:
             binary = shutil.which("pepite-desktop")
             if not binary:
-                sys.exit("Install pepite-desktop first. See the native Clipper instructions in the README.")
+                sys.exit("Install pepite-desktop first. See the build instructions in the README.")
             if sys.argv[2:]:
                 from .sample import run_sample
                 try:

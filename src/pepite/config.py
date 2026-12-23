@@ -9,10 +9,8 @@ _WOW_PREFIX = (".local/share/Steam/steamapps/compatdata/3603117959/pfx/drive_c/"
 
 
 def _default_inbox(home: Path) -> Path:
-    for folder in ("Documents/projects/wow-videos/inbox", "Videos/clipdesk"):
-        if (home / folder).is_dir():
-            return home / folder
-    return home / "Videos/pepite"
+    inbox = home / "Documents/projects/wow-videos/inbox"
+    return inbox if inbox.is_dir() else home / "Videos/pepite"
 
 
 @dataclass(frozen=True)
@@ -35,8 +33,7 @@ class Config:
     @classmethod
     def from_env(cls, env=os.environ) -> "Config":
         def get(name: str, default=None):
-            # shortcut: CLIPDESK_* is the name from before the rename; drop it once nobody's config uses it
-            return env.get(f"PEPITE_{name}", env.get(f"CLIPDESK_{name}", default))
+            return env.get(f"PEPITE_{name}", default)
 
         home = Path(env["HOME"]) if env.get("HOME") else Path.home()
         sessions = get("DIR")

@@ -34,6 +34,5 @@ package() {
 
     local licenses="$pkgdir/usr/share/licenses/$pkgname"
     install -Dm644 LICENSE "$licenses/LICENSE"
-    install -Dm644 -t "$licenses/hls.js" src/pepite/web/third_party/hls.js/{LICENSE,Apache-2.0.txt}
     /usr/bin/python packaging/arch/notices.py > "$licenses/THIRD_PARTY.txt"
 }

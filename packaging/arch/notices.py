@@ -35,7 +35,7 @@ def notices(package):
             yield f"SeaHash (MIT)\nAuthors listed by SeaHash: {authors}\n\n{grant}"
             return
         elif "Apache-2.0" in package["license"].replace("/", " OR ").split(" OR "):
-            files.append(ROOT / "src/pepite/web/third_party/hls.js/Apache-2.0.txt")
+            files.append(LICENSES / "Apache-2.0.txt")
         else:
             raise SystemExit(f"Missing license for {key}")
     for path in sorted(set(files)):

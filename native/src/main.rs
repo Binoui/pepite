@@ -821,10 +821,7 @@ enum Action {
 }
 
 fn main() -> anyhow::Result<()> {
-    let port = std::env::var("PEPITE_PORT")
-        .or_else(|_| std::env::var("CLIPDESK_PORT"))
-        .unwrap_or_else(|_| "8765".into())
-        .parse()?;
+    let port = std::env::var("PEPITE_PORT").unwrap_or_else(|_| "8765".into()).parse()?;
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

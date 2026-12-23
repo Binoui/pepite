@@ -1,7 +1,7 @@
 [project]
 name = "pepite"
 version = "0.2.0"
-description = "Background recording for World of Warcraft on Linux, and a page to cut clips from it"
+description = "Local World of Warcraft clip editor and background recorder"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -10,7 +10,6 @@ dependencies = []
 
 [project.scripts]
 pepite = "pepite.cli:main"
-clipdesk = "pepite.cli:main"  # the name before the rename, so old Hyprland lines keep working
 
 [build-system]
 requires = ["hatchling>=1.27"]
