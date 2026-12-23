@@ -5,8 +5,7 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import closing, contextmanager
-from http.client import HTTPConnection
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -110,56 +109,21 @@ def desktop(folder):
     assert [(e["who"], e["t"]) for e in meta["events"]] == [("Ember", 6), ("Frost", 8)], meta
 
 
-def api(inbox):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+def cli_smoke(home):
+    ver = subprocess.check_output(["pepite", "--version"], text=True, timeout=10)
+    assert ver.startswith("pepite "), ver
 
-    def request(path, data=None, **headers):
-        if isinstance(data, dict):
-            data = json.dumps(data).encode()
-            headers["Content-Type"] = "application/json"
-        elif data is not None:
-            headers["Content-Type"] = "application/octet-stream"
-        with closing(HTTPConnection("127.0.0.1", port, timeout=30)) as conn:
-            conn.request("GET" if data is None else "POST", path, data, headers)
-            with conn.getresponse() as response:
-                body = response.read()
-                assert response.status == 200, (path, response.status, body[:500])
-                return json.loads(body) if path.startswith("/api/") else body
-
-    def ready():
-        try:
-            return request("/api/state")
-        except ConnectionRefusedError:
-            return None
-
-    with running("pepite", "serve", env=dict(os.environ, PEPITE_PORT=str(port))):
-        state = wait_for("pepite serve", ready)
-        assert state["inbox"] == str(inbox), state
-
-        source = inbox.parent / "raid.mp4"
-        subprocess.run([
-            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=5",
-            "-f", "lavfi", "-i", "sine=duration=5", "-c:v", "libx264", "-c:a", "aac", source,
-        ], check=True, timeout=30)
-        name = request("/api/import", source.read_bytes(), **{"X-Pepite-Filename": source.name})["name"]
-        cut = dict(name=name, start=1.25, end=3.25, mode="exact")
-        plain = request("/api/export", cut)
-        check_clip(inbox, plain, 1.25, 3.25)
-        assert plain["events"] == [], plain
-
-        log = (b'06/14/2025 20:00:08.0000  PARTY_KILL,Player-1-00000001,"Nova",0x511,0x0,'
-               b'Player-2-00000002,"Ash",0x548,0x0,0\n')
-        preview = request(f"/api/log-preview/{name}", log)
-        [anchor] = preview["anchors"]
-        request(f"/api/log-attach/{name}", log, **{
-            "X-Pepite-Sha256": preview["sha256"], "X-Pepite-Index": str(anchor["index"]),
-            "X-Pepite-Time": "2", "X-Pepite-Revision": "none",
-        })
-        paired = request("/api/export", cut)
-        check_clip(inbox, paired, 1.25, 3.25)
-        assert paired["events"] == [{"kind": "kill", "who": "Ash", "t": 0.75}], paired
+    cs2 = home / "cs2"
+    (cs2 / "game" / "csgo" / "cfg").mkdir(parents=True)
+    out = subprocess.check_output(
+        ["pepite", "setup", "cs2"],
+        env=dict(os.environ, PEPITE_CS2=str(cs2)),
+        text=True,
+        timeout=10,
+    ).strip()
+    assert Path(out).is_file(), out
+    assert (home / ".config" / "pepite" / "cs2.token").is_file()
+    print(f"CLI smoke passed: {ver.strip()}, CS2 config at {out}", flush=True)
 
 
 if __name__ == "__main__":
@@ -175,5 +139,5 @@ if __name__ == "__main__":
                           LIBGL_ALWAYS_SOFTWARE="1", VK_LOADER_DRIVERS_SELECT="lvp*",
                           PULSE_SERVER="unix:/dev/null", ALSOFT_DRIVERS="null",
                           PEPITE_DIR=f"{home}/sessions", PEPITE_INBOX=str(inbox))
-        api(inbox)
+        cli_smoke(Path(home))
         desktop(inbox / "sample")

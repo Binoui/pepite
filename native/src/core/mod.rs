@@ -9,6 +9,8 @@ pub mod handoff;
 pub mod hash;
 pub mod imports;
 pub mod montage;
+pub mod recorder;
+pub mod sample;
 pub mod store;
 pub mod studio;
 pub mod time_util;

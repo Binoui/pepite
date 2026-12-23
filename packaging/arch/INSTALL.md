@@ -1,6 +1,6 @@
 # Pépite on Arch Linux x86_64
 
-One package installs the local Python API service and the native GPUI desktop app.
+One package installs the native Rust CLI (`pepite`) and GPUI desktop app (`pepite-desktop`).
 Use an up-to-date Arch system. The desktop editor needs X11 or Wayland and
 a working Vulkan driver for your GPU. Background recording is optional and requires separate setup.
 
@@ -38,21 +38,20 @@ and check again. Close any running older version before launching Pépite.
 3. Look in `~/Videos/pepite/sample` for the MP4 and JSON files.
    If you set `PEPITE_INBOX`, look in its `sample` subfolder instead.
 
-Run `pepite open` (or `pepite desktop`) in your systemd user session. Choose **Import** in
+Run `pepite open` (or `pepite-desktop` directly). Choose **Import** in
 Library or drop an H.264 MP4 or MKV with one AAC track or no audio into
 the window. You can trim immediately or match a WoW log first.
 Pépite stores a copy in the inbox. Allow twice the file size for an MKV.
 Press **Ctrl+1** to review saved clips, then **A** to add each one to a
 project. Choose **Open in Studio** to arrange, brief, send to T3, or export it.
-Without a systemd user session, keep `pepite serve` running in another
-terminal and launch `pepite-desktop`.
+No background server or systemd session is needed for editing.
 
 ## Upgrade, roll back or remove
 
 Finish any recording and save your project. Close all Pépite windows.
-Stop any manually started service with Ctrl+C. For systemd, stop the active
-user units with `systemctl --user stop pepite-recorder.service pepite.service`.
-A unit that was never started may be missing.
+If you use background recording, stop the active recorder unit with
+`systemctl --user stop pepite-recorder.service`. (If upgrading from an older
+Python-backed release, also stop any leftover `pepite.service`.)
 
 - To upgrade, repeat the install steps from a newer bundle.
 - To roll back, verify the previous bundle and run
@@ -62,7 +61,7 @@ A unit that was never started may be missing.
 
 Pacman leaves your recordings, imports, clips and Studio projects in place.
 Reopen the editor after switching versions. If you use background recording,
-restart it with `pepite autostart`. Arch updates to Python or shared libraries
+restart it with `pepite autostart`. Arch updates to shared libraries
 can require a new build of Pépite. Use a matching build or rebuild from source
 if an older package no longer runs.
 

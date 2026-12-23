@@ -2,8 +2,24 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const WOW_PREFIX: &str = ".local/share/Steam/steamapps/compatdata/3603117959/pfx/drive_c/\
 Program Files (x86)/World of Warcraft";
+
+#[cfg(target_os = "macos")]
+fn default_wow(_home: &Path) -> PathBuf {
+    PathBuf::from("/Applications/World of Warcraft")
+}
+
+#[cfg(target_os = "windows")]
+fn default_wow(_home: &Path) -> PathBuf {
+    PathBuf::from(r"C:\Program Files (x86)\World of Warcraft")
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn default_wow(home: &Path) -> PathBuf {
+    home.join(WOW_PREFIX)
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -55,7 +71,7 @@ impl Config {
             }
         };
         let inbox = get("INBOX").map(PathBuf::from).unwrap_or_else(|| default_inbox(&home));
-        let wow = get("WOW").map(PathBuf::from).unwrap_or_else(|| home.join(WOW_PREFIX));
+        let wow = get("WOW").map(PathBuf::from).unwrap_or_else(|| default_wow(&home));
         let port = get("PORT")
             .unwrap_or_else(|| "8765".into())
             .parse::<u16>()

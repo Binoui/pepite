@@ -2,15 +2,15 @@
 
 ## Try a sample recording
 
-Install `uv`, Rust via `rustup`, `ffmpeg` with the `libx264` encoder, and `ffprobe` (see the
-[build dependencies](README.md#build-from-source)). Build `pepite-desktop`, then run:
+Install Rust via `rustup`, `ffmpeg` with the `libx264` encoder, `ffprobe`, and `libmpv` (see the
+[build dependencies](README.md#build-from-source)). Build `pepite` and `pepite-desktop`, then run:
 
 ```sh
 (cd native && cargo build --release --locked)
-PATH="$PWD/native/target/release:$PATH" uv run --locked pepite desktop --sample
+./native/target/release/pepite desktop --sample
 ```
 
-The sample uses temporary folders and a separate port so you can leave your usual recorder running.
+The sample uses temporary folders so you can leave your usual recorder running.
 
 1. Press **Ctrl+2** to open the synthetic WoW recording in **Clip**.
 2. Click **Clip** beside the double kill. Press **P** to preview it.
@@ -31,9 +31,13 @@ recordings, and authentication tokens out of public issues.
 
 ## Test a change
 
-Run `uv run --locked pytest -q -rs` from the repository root. Check the skip
-reasons. The recorder tests use a stand-in. For desktop changes, follow the
-[native build and window test instructions](README.md#working-on-it).
+Run the Rust test suite (including Lua 5.1 addon round-trip if `lua5.1` is installed) and the
+Xvfb GPUI window suite from the repository root:
+
+```sh
+(cd native && cargo fmt --check && cargo test --release --locked && cargo build --release --locked)
+PEPITE_DESKTOP="$PWD/native/target/release/pepite-desktop" python3 tests/test_native.py
+```
 
 For a bug fix, add a test that fails on the original behavior. In your pull
 request, link the issue, describe what changes for players, and list the
@@ -44,9 +48,8 @@ checks you ran. Mention anything you could not test.
 On a current Arch Linux x86_64 system, install the build tools and libraries.
 
 ```sh
-sudo pacman -Syu --needed base-devel git python uv rustup clang pkgconf mpv \
-  libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader fontconfig glib2 \
-  ffmpeg xdg-utils
+sudo pacman -Syu --needed base-devel git python rustup clang pkgconf mpv \
+  libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader fontconfig glib2 ffmpeg
 ```
 
 As a regular user, run these commands from the repository root.
@@ -62,7 +65,7 @@ bash packaging/arch/build dist/arch
 Use a new or empty output directory for each build. The builder packages
 the committed files at HEAD. To check a release, append its existing tag
 to the build command, for example `bash packaging/arch/build dist/tag v0.2.0`.
-The tag must point to HEAD and match the version in pyproject.toml.
+The tag must point to HEAD and match the version in `native/Cargo.toml`.
 
 To rebuild from a bundle, extract it into a fresh directory, verify the checksums,
 and run `makepkg` beside the supplied PKGBUILD and source archive. See the
@@ -71,15 +74,16 @@ and removal. Keep the whole bundle so the source and build recipe stay together.
 
 ## Verify the installed package
 
-The [Arch workflow](.github/workflows/arch.yml) tests pull requests, main
-and version tags. It runs the Rust and Python suites against the release build.
+The [Arch workflow](.github/workflows/arch.yml) tests pull requests, main,
+and version tags. It runs `cargo fmt --check`, `cargo test --release --locked`,
+and `tests/test_native.py` against the release build.
 A second job installs the package in a fresh Arch environment. It uploads
 the `pepite-arch-x86_64` bundle only after the installed commands pass.
 Publishing a GitHub Release is a separate step.
 
 To repeat the installation check, copy just `packaging/arch/smoke.py` and
 the bundle to a clean Arch environment. Install the package as described
-in INSTALL.md. Install `xorg-server-xvfb`, `xdotool`, `imagemagick`,
+in INSTALL.md. Install `python`, `xorg-server-xvfb`, `xdotool`, `imagemagick`,
 `ttf-dejavu` and `vulkan-swrast`. Run `/usr/bin/python -I smoke.py` as a
-regular user. The test creates a temporary home, previews a sample under
-Xvfb and decodes three exports, including an import before and after log sync.
+regular user. The test creates a temporary home, verifies the `pepite` CLI
+(`--version`, `setup cs2`), and previews & exports a sample clip under Xvfb.

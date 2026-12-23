@@ -58,7 +58,7 @@ PepiteEvents = {
 
 Fields are version, epoch seconds at login, run, sequence, elapsed
 milliseconds, player, map ID, zone, event kind and its values. Reserved
-characters use percent escapes. The [desktop reader](../src/pepite/games/wow/addon.py)
+characters use percent escapes. The [desktop reader](../native/src/core/games/wow/addon.rs)
 reads strings without evaluating Lua. It matches time, player and map when
 known and skips ambiguous saves. A reload starts a new run and limits
 match coverage to time observed since the reload.

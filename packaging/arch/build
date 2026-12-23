@@ -7,14 +7,14 @@ if (( $# < 1 || $# > 2 || EUID == 0 )) || [[ -z $1 ]]; then
 fi
 if [[ -n ${CARGO_TARGET_DIR:-} && $CARGO_TARGET_DIR != /* ]]; then
     echo 'CARGO_TARGET_DIR must be an absolute path.' >&2
-    exit 2
+    exit 1
 fi
 
 commit=$(git rev-parse --verify HEAD)
-version=$(git show "$commit:pyproject.toml" | /usr/bin/python -c \
-    'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])')
+version=$(git show "$commit:native/Cargo.toml" | /usr/bin/python -c \
+    'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "Expected X.Y.Z in pyproject.toml, got $version" >&2
+    echo "Expected X.Y.Z in native/Cargo.toml, got $version" >&2
     exit 1
 fi
 if (( $# == 2 )); then
