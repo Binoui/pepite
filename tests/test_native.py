@@ -1,31 +1,169 @@
+#!/usr/bin/env python3
+"""End-to-end Xvfb window tests for the native GPUI pepite-desktop binary (Python stdlib only)."""
+
+from __future__ import annotations
+
 import json
 import os
+import shutil
 import subprocess
+import sys
+import tempfile
 import time
+import unittest
+import uuid
+import zlib
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
-import pytest
-
-from conftest import T0, CombatLog, foe, needs_ffmpeg, upload, use_media
-from smoke import xvfb
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "packaging" / "arch"))
+from smoke import xvfb  # noqa: E402
 
 BINARY = os.environ.get("PEPITE_DESKTOP")
-pytestmark = [needs_ffmpeg, pytest.mark.skipif(not BINARY, reason="set PEPITE_DESKTOP to test the native Clipper")]
+
+START = datetime(2026, 11, 20, 20, 0, 0).timestamp()
+SKEW = 0.4
+T0 = START + SKEW
+
+ME = ("Player-1-0000000A", "Me-Realm-PvP-EU", 0x511)
+MOB = ("Creature-0-7090-1-102618-5244-00008E9055", "Zukk'ash Stinger", 0x10A48)
+ADVANCED = "0000000000000000,3090,3119,188,0,2798,0,0,0,1,0,0,0,-5371.71,80.41,1444,6.1903,46"
+
+MEDIA_COMMAND = [
+    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+    "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30",
+    "-f", "lavfi", "-i", "sine=frequency=440",
+    "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-keyint_min", "30", "-sc_threshold", "0",
+    "-pix_fmt", "yuv420p", "-c:a", "aac",
+]
 
 
-def inbox_metadata(desk):
+def unit(who):
+    guid, name, flags = who
+    return f'{guid},"{name}",{flags:#x},0x80000000'
+
+
+def foe(name: str):
+    return (f"Player-2-{zlib.crc32(name.encode()):08X}", f"{name}-Other-PvP-EU", 0x548)
+
+
+def session_name(start: float) -> str:
+    return datetime.fromtimestamp(start).strftime("%Y-%m-%d_%H-%M-%S")
+
+
+class CombatLog:
+    def __init__(self, logs: Path, opened: float):
+        self.path = logs / f"WoWCombatLog-{datetime.fromtimestamp(opened):%m%d%y_%H%M%S}.txt"
+        self.lines: list[tuple[float, str]] = []
+        self.add(opened, "COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,1,BUILD_VERSION,1.60.1,PROJECT_ID,18")
+
+    def add(self, at: float, body: str) -> CombatLog:
+        self.lines.append((at, body))
+        return self
+
+    def zone(self, at, instance, name):
+        return self.add(at, f'ZONE_CHANGE,{instance},"{name}",0')
+
+    def taken(self, at, amount, source=MOB):
+        return self.add(
+            at,
+            f"SWING_DAMAGE,{unit(source)},{unit(ME)},{source[0]},{ADVANCED},"
+            f"{amount},{amount},-1,1,0,0,0,nil,nil,nil",
+        )
+
+    def kill(self, at, who):
+        return self.add(at, f"PARTY_KILL,{unit(ME)},{unit(who)},0")
+
+    def write(self) -> Path:
+        out = []
+        for at, body in sorted(self.lines, key=lambda x: x[0]):
+            whole = int(at)
+            d = datetime.fromtimestamp(whole)
+            out.append(f"{d.month}/{d.day}/{d.year} {d:%H:%M:%S}.{round((at - whole) * 10000):04d}  {body}\n")
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text("".join(out))
+        return self.path
+
+
+class DeskEnv:
+    def __init__(self, tmp: Path):
+        self.root = tmp / "sessions"
+        self.inbox = tmp / "inbox"
+        self.wow = tmp / "wow"
+        self.logs = self.wow / "Logs"
+        self.root.mkdir()
+        self.logs.mkdir(parents=True)
+
+    def env(self) -> dict[str, str]:
+        return {
+            **os.environ,
+            "PEPITE_DIR": str(self.root),
+            "PEPITE_INBOX": str(self.inbox),
+            "PEPITE_WOW": str(self.wow),
+            "PEPITE_CAP_GB": "120",
+            "PEPITE_T3_PROJECT": "",
+        }
+
+
+def use_media(media: Path, root: Path, *, start=START, splits=(), game=None) -> Path:
+    d = root / session_name(start)
+    shutil.copytree(media / "hls", d)
+    lines = (d / "index.m3u8").read_text().splitlines()
+    elapsed = 0.0
+    for i, line in enumerate(lines[:-1]):
+        if line.startswith("#EXTINF:"):
+            elapsed += float(line[8:].split(",")[0])
+            written = start + SKEW + elapsed
+            os.utime(d / lines[i + 1].strip(), (written, written))
+    if splits:
+        (d / "splits").write_text("".join(f"{s}\n" for s in splits))
+    if game is not None:
+        (d / "game").write_text(game + "\n")
+    return d
+
+
+def inbox_metadata(desk: DeskEnv):
     return [p for p in desk.inbox.glob("*.json") if not p.name.endswith(".pepite.json")]
 
 
+def dominant(rgb):
+    return ("red", "green", "blue")[rgb.index(max(rgb))] if max(rgb) - min(rgb) > 80 else None
+
+
+def wait_until(predicate):
+    for _ in range(100):
+        if predicate():
+            return
+        time.sleep(0.08)
+    raise AssertionError("Native editor did not reach the expected state")
+
+
+def wait_for_frame(frame, previous=None):
+    for _ in range(100):
+        current = frame()
+        if current and current != previous:
+            return current
+        time.sleep(0.1)
+    raise AssertionError("No new video frame appeared in the native window")
+
+
 @contextmanager
-def clipper(desk, tmp_path, *, video=True):
-    desk.start()
+def clipper(desk: DeskEnv, tmp_path: Path, *, video=True):
+    assert BINARY, "set PEPITE_DESKTOP to the pepite-desktop binary"
     with xvfb() as display:
         runtime = tmp_path / "runtime"
         runtime.mkdir(mode=0o700)
-        env = dict(desk.env(), DISPLAY=display, XDG_SESSION_TYPE="x11", XDG_RUNTIME_DIR=str(runtime),
-                   HOME=str(tmp_path), PULSE_SERVER="unix:/dev/null", ALSOFT_DRIVERS="null")
+        env = dict(
+            desk.env(),
+            DISPLAY=display,
+            XDG_SESSION_TYPE="x11",
+            XDG_RUNTIME_DIR=str(runtime),
+            HOME=str(tmp_path),
+            PULSE_SERVER="unix:/dev/null",
+            ALSOFT_DRIVERS="null",
+        )
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
         app = subprocess.Popen([str(Path(BINARY).resolve())], env=env)
@@ -34,22 +172,36 @@ def clipper(desk, tmp_path, *, video=True):
                 subprocess.run(["xdotool", "key", "--delay", "100", *strokes], env=env, check=True)
 
             def mouse(x, y, *actions):
-                subprocess.run(["xdotool", "mousemove", "--window", window, str(x), str(y), *actions],
-                               env=env, check=True)
+                subprocess.run(
+                    ["xdotool", "mousemove", "--window", window, str(x), str(y), *actions],
+                    env=env,
+                    check=True,
+                )
 
-            window = subprocess.check_output(["xdotool", "search", "--sync", "--onlyvisible", "--name", "Library$"],
-                                             env=env, timeout=20).splitlines()[0].decode()
+            window = subprocess.check_output(
+                ["xdotool", "search", "--sync", "--onlyvisible", "--name", "Library$"],
+                env=env,
+                timeout=20,
+            ).splitlines()[0].decode()
             subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
 
             def frame():
-                data = subprocess.check_output(["magick", "import", "-window", window, "-crop", "440x240+250+170",
-                                                "-format", "%k %#", "info:"], env=env, timeout=5)
+                data = subprocess.check_output(
+                    ["magick", "import", "-window", window, "-crop", "440x240+250+170",
+                     "-format", "%k %#", "info:"],
+                    env=env,
+                    timeout=5,
+                )
                 count, signature = data.split()
                 return signature if int(count) > 500 else None
 
             def pixel(x=450, y=250):
-                rgb = subprocess.check_output(["magick", "import", "-window", window, "-crop", f"1x1+{x}+{y}",
-                                               "-depth", "8", "rgb:-"], env=env, timeout=5)
+                rgb = subprocess.check_output(
+                    ["magick", "import", "-window", window, "-crop", f"1x1+{x}+{y}",
+                     "-depth", "8", "rgb:-"],
+                    env=env,
+                    timeout=5,
+                )
                 return dominant(rgb)
 
             def showing(tab):
@@ -66,253 +218,19 @@ def clipper(desk, tmp_path, *, video=True):
             app.wait(timeout=5)
 
 
-def wait_for_frame(frame, previous=None):
-    for _ in range(100):
-        current = frame()
-        if current and current != previous:
-            return current
-        time.sleep(0.1)
-    pytest.fail("No new video frame appeared in the native window")
-
-
-def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(desk, media, tmp_path):
-    session = use_media(media, desk.root)
-    playlist = session / "index.m3u8"
-    playlist.write_text(playlist.read_text().replace("#EXT-X-ENDLIST", ""))
-    (desk.root / ".live").write_text(session.name)
-    with clipper(desk, tmp_path) as (keys, frame, _, _):
-        keys("l", "l", "l")
-        time.sleep(0.5)
-        edge = frame()
-        keys("j")
-        wait_for_frame(frame, edge)
-
-
-def test_keep_and_reopen_a_named_cut(desk, media, tmp_path):
-    source = use_media(media, desk.root)
-    with clipper(desk, tmp_path) as (keys, frame, mouse, showing):
-        keys("Right", "Right", "i", "l", "o", "ctrl+q", "Escape")
-        assert showing("Clip")
-        mouse(1054, 84, "click", "1")
-        wait_until(lambda: list(desk.root.glob("*/keep")))
-        mouse(745, 768, "click", "1")
-        keys("w", "i", "n", "Return", "ctrl+Return")
-        wait_until(lambda: list(desk.inbox.glob("*_win-*.json")))
-        keys("ctrl+z", "ctrl+1")
-        wait_until(lambda: showing("Library"))
-        wait_for_frame(frame)
-        mouse(202, 677, "click", "1")
-        wait_until(lambda: showing("Clip"))
-        mouse(745, 768, "click", "1")
-        keys("ctrl+a", "a", "l", "t", "Return", "ctrl+Return")
-        wait_until(lambda: list(desk.inbox.glob("*_alt-*.json")))
-    clips = [json.loads(sidecar.read_text()) for sidecar in inbox_metadata(desk)]
-    assert {clip["note"] for clip in clips} == {"win", "alt"}
-    for clip in clips:
-        assert clip["session"] == source.name
-        assert (clip["start"], clip["end"]) == pytest.approx((2, 12), abs=0.1)
-
-
-def test_zoom_and_scrub_outside_timeline(desk, media, tmp_path):
-    use_media(media, desk.root)
-    with clipper(desk, tmp_path) as (keys, _, mouse, _):
-        mouse(620, 706, "click", "4")
-        mouse(280, 706, "mousedown", "1")
-        mouse(620, 600, "mouseup", "1")
-        keys("i")
-        mouse(1195, 706, "click", "1")
-        keys("o", "ctrl+Return")
-        wait_until(lambda: inbox_metadata(desk))
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert meta["start"] == pytest.approx(12, abs=0.1)
-    assert 12.5 < meta["end"] < 23
-
-
-def test_game_overview_keeps_full_part_when_trimming(desk, media, tmp_path):
-    use_media(media, desk.root)
-    CombatLog(desk.logs, T0 - 5).kill(T0 + 18, foe("Vexen")).taken(T0 + 8, 3200).write()
-    with clipper(desk, tmp_path) as (keys, _, mouse, _):
-        keys("Right", "Right", "i")
-        mouse(41, 706, "click", "--repeat", "6", "4")
-        mouse(924, 577, "click", "1")
-        keys("o", "ctrl+Return")
-        wait_until(lambda: inbox_metadata(desk))
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert meta["start"] == pytest.approx(2, abs=0.1)
-    assert 12 <= meta["end"] < 14
-
-
-def test_pan_from_a_game_marker_keeps_playback_and_moves_the_seek_target(desk, media, tmp_path):
-    use_media(media, desk.root)
-    CombatLog(desk.logs, T0 - 5).kill(T0 + 12, foe("Vexen")).taken(T0 + 8, 3200).write()
-    with clipper(desk, tmp_path) as (keys, _, mouse, _):
-        keys("Right", "Right")
-        mouse(656, 600, "click", "--repeat", "8", "4")
-        mouse(656, 577, "mousedown", "1")
-        mouse(120, 470, "mouseup", "1")
-        keys("i")
-        mouse(656, 600, "click", "1")
-        keys("o", "ctrl+Return")
-        wait_until(lambda: inbox_metadata(desk))
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert (meta["start"], meta["end"]) == pytest.approx((2, 14.5), abs=0.1)
-
-
-def test_zoom_keeps_a_marker_under_the_pointer_and_show_all_restores_the_scale(desk, media, tmp_path):
-    use_media(media, desk.root)
-    CombatLog(desk.logs, T0 - 5).kill(T0 + 18, foe("Vexen")).taken(T0 + 8, 3200).write()
-    with clipper(desk, tmp_path) as (keys, _, mouse, _):
-        mouse(919, 577, "click", "--repeat", "8", "4")
-        mouse(919, 577, "click", "1")
-        keys("space", "i")
-        mouse(224, 552, "click", "1")
-        mouse(1013, 600, "click", "1")
-        keys("o", "ctrl+Return")
-        wait_until(lambda: inbox_metadata(desk))
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert 12 <= meta["start"] < 14
-    assert meta["end"] == pytest.approx(20, abs=0.1)
-
-
-def test_browsing_moments_preserves_the_zoomed_cut(desk, media, tmp_path):
-    use_media(media, desk.root)
-    CombatLog(desk.logs, T0 - 5).taken(T0 + 6, 3200).kill(T0 + 20, foe("Vexen")).write()
-    with clipper(desk, tmp_path) as (keys, _, mouse, _):
-        mouse(388, 604, "click", "1")
-        keys("i", "Right", "Right", "o")
-        mouse(375, 706, "click", "--repeat", "8", "4")
-        keys("n")
-        mouse(375, 706, "click", "1")
-        keys("o", "ctrl+Return")
-        wait_until(lambda: inbox_metadata(desk))
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert (meta["start"], meta["end"]) == pytest.approx((6, 7), abs=0.1)
-
-
-def test_clip_from_second_part(desk, media, tmp_path):
-    use_media(media, desk.root, splits=(1,))
-    CombatLog(desk.logs, T0 - 5).kill(T0 + 10, foe("Vexen")).write()
-    with clipper(desk, tmp_path) as (keys, frame, _, _):
-        keys("Right", "Right", "i", "l", "o")
-        keys("p")
-        first = wait_for_frame(frame)
-        wait_for_frame(frame, first)
-        keys("space", "ctrl+Return")
-        for _ in range(100):
-            if inbox_metadata(desk):
-                break
-            time.sleep(0.1)
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert meta["mode"] == "exact"
-    assert meta["part"] == 1
-    assert meta["start"] == pytest.approx(2, abs=0.1)
-    assert meta["end"] == pytest.approx(12, abs=0.1)
-    assert meta["session_time"] == pytest.approx(8, abs=0.1)
-    [event] = meta["events"]
-    assert event["who"] == "Vexen"
-    clip = sidecar.with_suffix(".mp4")
-    probe = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
-                       "stream=codec_type:format=duration", "-of", "json", str(clip)]))
-    assert {s["codec_type"] for s in probe["streams"]} == {"video", "audio"}
-    duration = float(probe["format"]["duration"])
-    assert 9.9 <= duration <= 11.1
-    assert event["t"] == pytest.approx(duration - 8, abs=0.15)
-    assert desk.get("/api/state").json()["clips"][0]["file"] == clip.name
-
-
-def test_clip_restores_marks_and_undo_after_changing_parts(desk, media, tmp_path):
-    use_media(media, desk.root, splits=(1,))
-    with clipper(desk, tmp_path) as (keys, frame, mouse, _):
-        keys("Right", "Right", "i", "l", "o", "Right", "o")
-        previous = wait_for_frame(frame)
-        keys("ctrl+1")
-        mouse(1161, 94, "click", "1")
-        mouse(300, 274, "click", "1")
-        wait_for_frame(frame, previous)
-        keys("Right", "i", "ctrl+1")
-        mouse(300, 175, "click", "1")
-        wait_for_frame(frame)
-        keys("ctrl+z", "ctrl+Return")
-        wait_until(lambda: inbox_metadata(desk))
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert meta["part"] == 1
-    assert (meta["start"], meta["end"]) == pytest.approx((2, 12), abs=0.1)
-
-
-@pytest.mark.parametrize("paired, mode", [(False, "exact"), (True, "exact"), (True, "fast")])
-def test_clip_from_import_after_restart(desk, media, tmp_path, paired, mode):
-    desk.start()
-    name = upload(desk, "import", (media / "old.mp4").read_bytes(),
-                  **{"X-Pepite-Filename": "Raid%20night.mp4"}).json()["name"]
-    if paired:
-        log = (Path(__file__).parent / "fixtures" / "wow-v22.txt").read_bytes()
-        preview = upload(desk, f"log-preview/{name}", log).json()
-        ash = next(event for event in preview["anchors"] if "Ash" in event["text"])
-        attached = upload(desk, f"log-attach/{name}", log, **{
-            "X-Pepite-Sha256": preview["sha256"], "X-Pepite-Index": str(ash["index"]),
-            "X-Pepite-Time": "2.5", "X-Pepite-Revision": "none",
-        })
-        assert attached.status == 200, attached.body
-    desk.stop()
-
-    with clipper(desk, tmp_path) as (keys, _, _, _):
-        if mode == "fast":
-            keys("f")
-        keys("Right", "Right", "i", "l", "o", "ctrl+Return")
-        wait_until(lambda: inbox_metadata(desk))
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert meta["mode"] == mode
-    assert meta["session"] == name
-    assert (meta["start"], meta["end"]) == pytest.approx((2, 12), abs=0.1)
-    gameplay = sidecar.with_suffix(".pepite.json")
-    assert gameplay.is_file() == paired
-    if paired:
-        assert [e["target"] for e in json.loads(gameplay.read_text())["events"]
-                if e["type"] == "killing_blow"] == ["Ash", "Ember"]
-        first, second = meta["events"]
-        assert (first["who"], second["who"]) == ("Ash", "Ember")
-        assert second["multi"] == 2
-        duration = float(subprocess.check_output([
-            "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-            str(sidecar.with_suffix(".mp4")),
-        ]))
-        assert (first["t"], second["t"]) == pytest.approx((duration - 9.5, duration - 3.5), abs=0.15)
-    else:
-        assert meta["events"] == []
-    assert sidecar.with_suffix(".mp4").stat().st_size > 0
-
-
-def dominant(rgb):
-    return ("red", "green", "blue")[rgb.index(max(rgb))] if max(rgb) - min(rgb) > 80 else None
-
-
-def wait_until(predicate):
-    for _ in range(100):
-        if predicate():
-            return
-        time.sleep(0.08)
-    pytest.fail("Native editor did not reach the expected state")
-
-
-def saved_plays(desk):
-    desk.inbox.mkdir()
+def saved_plays(desk: DeskEnv):
+    desk.inbox.mkdir(parents=True, exist_ok=True)
     names = []
     for i, color in enumerate(("red", "green", "blue")):
         name = f"play-{color}.mp4"
         names.insert(0, name)
         clip = desk.inbox / name
         audio = [] if color == "blue" else ["-f", "lavfi", "-i", "sine=duration=2"]
-        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=320x180:r=30:d=2",
-                        *audio, "-c:v", "libx264", "-c:a", "aac", str(clip)],
-                       check=True)
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color={color}:s=320x180:r=30:d=2",
+             *audio, "-c:v", "libx264", "-c:a", "aac", str(clip)],
+            check=True,
+        )
         meta = dict(file=name, session="2026-11-20_20-00-00", part=0, start=0, end=1.7, events=[])
         sidecar = clip.with_suffix(".json")
         sidecar.write_text(json.dumps(meta))
@@ -320,134 +238,432 @@ def saved_plays(desk):
     return names
 
 
-def test_native_montage(desk, tmp_path):
-    blue, green, red = saved_plays(desk)
-
-    with clipper(desk, tmp_path, video=False) as (keys, pixel, mouse, showing):
-        def green_library_poster():
-            return pixel(x=879) == "green"
-
-        wait_until(green_library_poster)
-        wait_until(lambda: pixel(390) == "blue")
-        keys("Down", "a", "Up", "a", "Down", "Down", "a", "Up")
-        wait_until(lambda: pixel(390) == "green")
-        keys("ctrl+q", "Escape")
-        mouse(110, 690, "mousedown", "1", "sleep", "0.1")
-        mouse(154, 690, "sleep", "0.1")
-        mouse(470, 690, "sleep", "0.1")
-        mouse(488, 690, "mouseup", "1")
-        keys("Return")
-        wait_until(lambda: showing("Studio") and pixel(450) == "blue")
-        keys("alt+Right", "Right", "i", "Escape")
-        studio = desk.inbox / "studio"
-        wait_until(lambda: list(studio.glob("*/project.json")))
-        [project] = studio.glob("*/project.json")
-        saved = json.loads(project.read_text())
-        cuts = saved["sequence"]
-        assert [cut["file"] for cut in cuts] == [red, blue, green]
-        assert cuts[1]["start"] == pytest.approx(1, abs=0.1)
-        wait_until(green_library_poster)
-        keys("ctrl+o")
-        wait_until(lambda: showing("Studio") and pixel() == "red")
-        keys("space")
-        wait_until(lambda: pixel(450) == "blue")
-        wait_until(lambda: pixel() == "green")
-        keys("ctrl+Return")
-        wait_until(lambda: list((project.parent / "renders").glob("*.mp4")))
-        [video] = (project.parent / "renders").glob("*.mp4")
-    duration = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                       "-of", "csv=p=0", str(video)])
-    assert float(duration) == pytest.approx(5, abs=0.12)
-    for t, color in [(1, "red"), (2.5, "blue"), (3.5, "green")]:
-        rgb = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(video),
-                                       "-vf", "scale=1:1", "-frames:v", "1", "-pix_fmt", "rgb24",
-                                       "-f", "rawvideo", "-"])
-        assert dominant(rgb) == color
-
-
-def test_append_to_active_and_saved_montage(desk, tmp_path):
-    blue, green, red = saved_plays(desk)
-    with clipper(desk, tmp_path, video=False) as (keys, pixel, mouse, showing):
-        wait_until(lambda: pixel() == "blue")
-        keys("a", "Down", "Return")
-        wait_until(lambda: pixel() == "blue" and showing("Studio"))
-        keys("Right", "i", "ctrl+1", "ctrl+q")
-        wait_until(lambda: showing("Studio") and pixel() == "blue")
-        mouse(1161, 605, "click", "1")
-        wait_until(lambda: pixel() == "green")
-        keys("a", "Return")
-        wait_until(lambda: showing("Studio") and pixel() == "green")
-        keys("ctrl+z")
-        wait_until(lambda: pixel() == "blue")
-        keys("ctrl+y")
-        wait_until(lambda: pixel() == "green")
-        mouse(1060, 141, "click", "1")
-        keys("t", "i", "g", "h", "t", "Escape", "Escape")
-        studio = desk.inbox / "studio"
-        wait_until(lambda: list(studio.glob("*/project.json")))
-        [project] = studio.glob("*/project.json")
-        original = json.loads(project.read_text())
-        assert original["brief"] == "tight"
-        assert [c["file"] for c in original["sequence"]] == [blue, green]
-        assert original["sequence"][0]["start"] == pytest.approx(1, abs=0.1)
-        wait_until(lambda: showing("Library"))
-        keys("ctrl+f", "r", "e", "d", "Return")
-        wait_until(lambda: pixel() == "red")
-        keys("a")
-        mouse(978, 616, "click", "1")
-        mouse(1110, 170, "click", "1")
-        wait_until(lambda: showing("Studio") and pixel() == "red")
-        keys("ctrl+s")
-        wait_until(lambda: json.loads(project.read_text())["rev"] == original["rev"] + 1)
-        updated = json.loads(project.read_text())
-        assert updated["brief"] == original["brief"]
-        assert updated["sequence"][:-1] == original["sequence"]
-        assert updated["sequence"][-1]["file"] == red
+def seed_import(desk: DeskEnv, source_mp4: Path, *, paired: bool) -> str:
+    stem = f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{uuid.uuid4().hex}"
+    folder = desk.inbox / ".imports" / stem
+    folder.mkdir(parents=True)
+    shutil.copy2(source_mp4, folder / "video.mp4")
+    (folder / "metadata.json").write_text(json.dumps({"label": "Raid night.mp4"}))
+    if paired:
+        # Snapshot matching tests/fixtures/wow-v22.txt aligned to Ash kill at 2.5s
+        t_ash = datetime(2026, 11, 20, 20, 0, 50, 400000, tzinfo=timezone.utc).timestamp()
+        t_ember = datetime(2026, 11, 20, 20, 0, 56, 400000, tzinfo=timezone.utc).timestamp()
+        t_gale = datetime(2026, 11, 20, 20, 1, 3, 400000, tzinfo=timezone.utc).timestamp()
+        sync = {
+            "version": 1,
+            "revision": uuid.uuid4().hex,
+            "index": 0,
+            "video_t": 2.5,
+            "snapshot": {
+                "moments": [
+                    {"at": t_ash, "kind": "kill", "who": "Ash"},
+                    {"at": t_ember, "kind": "kill", "who": "Ember"},
+                    {"at": t_gale, "kind": "interrupt", "who": "Gale", "spell": "Holy Light"},
+                ],
+                "crits": [],
+                "zones": [],
+                "breaks": [],
+                "fights": [],
+                "last_at": t_gale,
+                "out": {},
+                "inc": {},
+                "evidence": [
+                    [
+                        [t_ash, 2, "Me", "killing_blow", "Me", "Ash", None, None, {}],
+                        [t_ember, 3, "Me", "killing_blow", "Me", "Ember", None, None, {}],
+                        [t_gale, 4, "Me", "interrupt", "Me", "Gale", 2139, "Counterspell",
+                         {"interrupted": "Holy Light", "interrupted_id": 10329}],
+                    ],
+                    [],
+                ],
+            },
+        }
+        (folder / "sync.json").write_text(json.dumps(sync))
+    return stem + ".mp4"
 
 
-def test_native_finder_opens_editable_cut_and_exports(desk, media, tmp_path):
-    use_media(media, desk.root)
-    (CombatLog(desk.logs, T0 - 5)
-     .zone(T0, 529, "Arathi Basin")
-     .kill(T0 + 10, foe("Vexen"))
-     .kill(T0 + 14, foe("Kaelen"))
-     .write())
-    with clipper(desk, tmp_path, video=False) as (keys, _, _, showing):
-        keys("ctrl+shift+f", "a", "r", "a", "t", "h", "i", "Tab", "k", "a", "e", "l", "e", "n", "Return")
-        time.sleep(0.8)
-        keys("Return")
-        wait_until(lambda: showing("Clip"))
-        time.sleep(0.8)
-        keys("ctrl+Return")
-        wait_until(lambda: inbox_metadata(desk))
-    [sidecar] = inbox_metadata(desk)
-    meta = json.loads(sidecar.read_text())
-    assert [e["who"] for e in meta["events"]] == ["Vexen", "Kaelen"]
-    assert meta["start"] == pytest.approx(0, abs=0.1)
-    assert meta["end"] == pytest.approx(19, abs=0.1)
+class NativeWindowTests(unittest.TestCase):
+    media_dir: tempfile.TemporaryDirectory[str]
+    media: Path
+
+    @classmethod
+    def setUpClass(cls):
+        if not BINARY:
+            raise unittest.SkipTest("set PEPITE_DESKTOP to test the native Clipper")
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            raise unittest.SkipTest("needs ffmpeg and ffprobe")
+        cls.media_dir = tempfile.TemporaryDirectory(prefix="pepite-media-")
+        cls.media = Path(cls.media_dir.name)
+        hls = cls.media / "hls"
+        hls.mkdir()
+        subprocess.run(
+            [*MEDIA_COMMAND, "-t", "24", "-f", "hls", "-hls_time", "6", "-hls_list_size", "0",
+             "-hls_playlist_type", "event", "-hls_segment_type", "fmp4",
+             "-hls_fmp4_init_filename", "init.mp4",
+             "-hls_segment_filename", str(hls / "seg%05d.m4s"), str(hls / "index.m3u8")],
+            check=True,
+        )
+        subprocess.run([*MEDIA_COMMAND, "-t", "20", str(cls.media / "old.mp4")], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        if hasattr(cls, "media_dir"):
+            cls.media_dir.cleanup()
+
+    def setUp(self):
+        self.tmp_dir = tempfile.TemporaryDirectory(prefix="pepite-test-")
+        self.tmp_path = Path(self.tmp_dir.name)
+        self.desk = DeskEnv(self.tmp_path)
+
+    def tearDown(self):
+        self.tmp_dir.cleanup()
+
+    def assertApprox(self, a: float, b: float, tol: float = 0.1):
+        self.assertLessEqual(abs(a - b), tol, f"{a} != {b} (±{tol})")
+
+    def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(self):
+        session = use_media(self.media, self.desk.root)
+        playlist = session / "index.m3u8"
+        playlist.write_text(playlist.read_text().replace("#EXT-X-ENDLIST", ""))
+        (self.desk.root / ".live").write_text(session.name)
+        with clipper(self.desk, self.tmp_path) as (keys, frame, _, _):
+            keys("l", "l", "l")
+            time.sleep(0.5)
+            edge = frame()
+            keys("j")
+            wait_for_frame(frame, edge)
+
+    def test_keep_and_reopen_a_named_cut(self):
+        source = use_media(self.media, self.desk.root)
+        with clipper(self.desk, self.tmp_path) as (keys, frame, mouse, showing):
+            keys("Right", "Right", "i", "l", "o", "ctrl+q", "Escape")
+            self.assertTrue(showing("Clip"))
+            mouse(1054, 84, "click", "1")
+            wait_until(lambda: list(self.desk.root.glob("*/keep")))
+            mouse(745, 768, "click", "1")
+            keys("w", "i", "n", "Return", "ctrl+Return")
+            wait_until(lambda: list(self.desk.inbox.glob("*_win-*.json")))
+            keys("ctrl+z", "ctrl+1")
+            wait_until(lambda: showing("Library"))
+            wait_for_frame(frame)
+            mouse(202, 677, "click", "1")
+            wait_until(lambda: showing("Clip"))
+            mouse(745, 768, "click", "1")
+            keys("ctrl+a", "a", "l", "t", "Return", "ctrl+Return")
+            wait_until(lambda: list(self.desk.inbox.glob("*_alt-*.json")))
+        clips = [json.loads(sidecar.read_text()) for sidecar in inbox_metadata(self.desk)]
+        self.assertEqual({clip["note"] for clip in clips}, {"win", "alt"})
+        for clip in clips:
+            self.assertEqual(clip["session"], source.name)
+            self.assertApprox(clip["start"], 2)
+            self.assertApprox(clip["end"], 12)
+
+    def test_zoom_and_scrub_outside_timeline(self):
+        use_media(self.media, self.desk.root)
+        with clipper(self.desk, self.tmp_path) as (keys, _, mouse, _):
+            mouse(620, 706, "click", "4")
+            mouse(280, 706, "mousedown", "1")
+            mouse(620, 600, "mouseup", "1")
+            keys("i")
+            mouse(1195, 706, "click", "1")
+            keys("o", "ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertApprox(meta["start"], 12)
+        self.assertTrue(12.5 < meta["end"] < 23)
+
+    def test_game_overview_keeps_full_part_when_trimming(self):
+        use_media(self.media, self.desk.root)
+        CombatLog(self.desk.logs, T0 - 5).kill(T0 + 18, foe("Vexen")).taken(T0 + 8, 3200).write()
+        with clipper(self.desk, self.tmp_path) as (keys, _, mouse, _):
+            keys("Right", "Right", "i")
+            mouse(41, 706, "click", "--repeat", "6", "4")
+            mouse(924, 577, "click", "1")
+            keys("o", "ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertApprox(meta["start"], 2)
+        self.assertTrue(12 <= meta["end"] < 14)
+
+    def test_pan_from_a_game_marker_keeps_playback_and_moves_the_seek_target(self):
+        use_media(self.media, self.desk.root)
+        CombatLog(self.desk.logs, T0 - 5).kill(T0 + 12, foe("Vexen")).taken(T0 + 8, 3200).write()
+        with clipper(self.desk, self.tmp_path) as (keys, _, mouse, _):
+            keys("Right", "Right")
+            mouse(656, 600, "click", "--repeat", "8", "4")
+            mouse(656, 577, "mousedown", "1")
+            mouse(120, 470, "mouseup", "1")
+            keys("i")
+            mouse(656, 600, "click", "1")
+            keys("o", "ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertApprox(meta["start"], 2)
+        self.assertApprox(meta["end"], 14.5)
+
+    def test_zoom_keeps_a_marker_under_the_pointer_and_show_all_restores_the_scale(self):
+        use_media(self.media, self.desk.root)
+        CombatLog(self.desk.logs, T0 - 5).kill(T0 + 18, foe("Vexen")).taken(T0 + 8, 3200).write()
+        with clipper(self.desk, self.tmp_path) as (keys, _, mouse, _):
+            mouse(919, 577, "click", "--repeat", "8", "4")
+            mouse(919, 577, "click", "1")
+            keys("space", "i")
+            mouse(224, 552, "click", "1")
+            mouse(1013, 600, "click", "1")
+            keys("o", "ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertTrue(12 <= meta["start"] < 14)
+        self.assertApprox(meta["end"], 20)
+
+    def test_browsing_moments_preserves_the_zoomed_cut(self):
+        use_media(self.media, self.desk.root)
+        CombatLog(self.desk.logs, T0 - 5).taken(T0 + 6, 3200).kill(T0 + 20, foe("Vexen")).write()
+        with clipper(self.desk, self.tmp_path) as (keys, _, mouse, _):
+            mouse(388, 604, "click", "1")
+            keys("i", "Right", "Right", "o")
+            mouse(375, 706, "click", "--repeat", "8", "4")
+            keys("n")
+            mouse(375, 706, "click", "1")
+            keys("o", "ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertApprox(meta["start"], 6)
+        self.assertApprox(meta["end"], 7)
+
+    def test_clip_from_second_part(self):
+        use_media(self.media, self.desk.root, splits=(1,))
+        CombatLog(self.desk.logs, T0 - 5).kill(T0 + 10, foe("Vexen")).write()
+        with clipper(self.desk, self.tmp_path) as (keys, frame, _, _):
+            keys("Right", "Right", "i", "l", "o")
+            keys("p")
+            first = wait_for_frame(frame)
+            wait_for_frame(frame, first)
+            keys("space", "ctrl+Return")
+            for _ in range(100):
+                if inbox_metadata(self.desk):
+                    break
+                time.sleep(0.1)
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertEqual(meta["mode"], "exact")
+        self.assertEqual(meta["part"], 1)
+        self.assertApprox(meta["start"], 2)
+        self.assertApprox(meta["end"], 12)
+        self.assertApprox(meta["session_time"], 8)
+        [event] = meta["events"]
+        self.assertEqual(event["who"], "Vexen")
+        clip = sidecar.with_suffix(".mp4")
+        probe = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format=duration",
+            "-of", "json", str(clip),
+        ]))
+        self.assertEqual({s["codec_type"] for s in probe["streams"]}, {"video", "audio"})
+        duration = float(probe["format"]["duration"])
+        self.assertTrue(9.9 <= duration <= 11.1)
+        self.assertApprox(event["t"], duration - 8, 0.15)
+        self.assertEqual(meta["file"], clip.name)
+
+    def test_clip_restores_marks_and_undo_after_changing_parts(self):
+        use_media(self.media, self.desk.root, splits=(1,))
+        with clipper(self.desk, self.tmp_path) as (keys, frame, mouse, _):
+            keys("Right", "Right", "i", "l", "o", "Right", "o")
+            previous = wait_for_frame(frame)
+            keys("ctrl+1")
+            mouse(1161, 94, "click", "1")
+            mouse(300, 274, "click", "1")
+            wait_for_frame(frame, previous)
+            keys("Right", "i", "ctrl+1")
+            mouse(300, 175, "click", "1")
+            wait_for_frame(frame)
+            keys("ctrl+z", "ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertEqual(meta["part"], 1)
+        self.assertApprox(meta["start"], 2)
+        self.assertApprox(meta["end"], 12)
+
+    def _run_import_after_restart(self, *, paired: bool, mode: str):
+        name = seed_import(self.desk, self.media / "old.mp4", paired=paired)
+        with clipper(self.desk, self.tmp_path) as (keys, _, _, _):
+            if mode == "fast":
+                keys("f")
+            keys("Right", "Right", "i", "l", "o", "ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertEqual(meta["mode"], mode)
+        self.assertEqual(meta["session"], name)
+        self.assertApprox(meta["start"], 2)
+        self.assertApprox(meta["end"], 12)
+        gameplay = sidecar.with_suffix(".pepite.json")
+        self.assertEqual(gameplay.is_file(), paired)
+        if paired:
+            self.assertEqual(
+                [e["target"] for e in json.loads(gameplay.read_text())["events"]
+                 if e["type"] == "killing_blow"],
+                ["Ash", "Ember"],
+            )
+            first, second = meta["events"]
+            self.assertEqual((first["who"], second["who"]), ("Ash", "Ember"))
+            self.assertEqual(second["multi"], 2)
+            duration = float(subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                str(sidecar.with_suffix(".mp4")),
+            ]))
+            self.assertApprox(first["t"], duration - 9.5, 0.15)
+            self.assertApprox(second["t"], duration - 3.5, 0.15)
+        else:
+            self.assertEqual(meta["events"], [])
+        self.assertGreater(sidecar.with_suffix(".mp4").stat().st_size, 0)
+
+    def test_clip_from_import_unpaired_exact(self):
+        self._run_import_after_restart(paired=False, mode="exact")
+
+    def test_clip_from_import_paired_exact(self):
+        self._run_import_after_restart(paired=True, mode="exact")
+
+    def test_clip_from_import_paired_fast(self):
+        self._run_import_after_restart(paired=True, mode="fast")
+
+    def test_native_montage(self):
+        blue, green, red = saved_plays(self.desk)
+        with clipper(self.desk, self.tmp_path, video=False) as (keys, pixel, mouse, showing):
+            def green_library_poster():
+                return pixel(x=879) == "green"
+
+            wait_until(green_library_poster)
+            wait_until(lambda: pixel(390) == "blue")
+            keys("Down", "a", "Up", "a", "Down", "Down", "a", "Up")
+            wait_until(lambda: pixel(390) == "green")
+            keys("ctrl+q", "Escape")
+            mouse(110, 690, "mousedown", "1", "sleep", "0.1")
+            mouse(154, 690, "sleep", "0.1")
+            mouse(470, 690, "sleep", "0.1")
+            mouse(488, 690, "mouseup", "1")
+            keys("Return")
+            wait_until(lambda: showing("Studio") and pixel(450) == "blue")
+            keys("alt+Right", "Right", "i", "Escape")
+            studio = self.desk.inbox / "studio"
+            wait_until(lambda: list(studio.glob("*/project.json")))
+            [project] = studio.glob("*/project.json")
+            saved = json.loads(project.read_text())
+            cuts = saved["sequence"]
+            self.assertEqual([cut["file"] for cut in cuts], [red, blue, green])
+            self.assertApprox(cuts[1]["start"], 1)
+            wait_until(green_library_poster)
+            keys("ctrl+o")
+            wait_until(lambda: showing("Studio") and pixel() == "red")
+            keys("space")
+            wait_until(lambda: pixel(450) == "blue")
+            wait_until(lambda: pixel() == "green")
+            keys("ctrl+Return")
+            wait_until(lambda: list((project.parent / "renders").glob("*.mp4")))
+            [video] = (project.parent / "renders").glob("*.mp4")
+        duration = subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video),
+        ])
+        self.assertApprox(float(duration), 5, 0.12)
+        for t, color in [(1, "red"), (2.5, "blue"), (3.5, "green")]:
+            rgb = subprocess.check_output([
+                "ffmpeg", "-v", "error", "-ss", str(t), "-i", str(video),
+                "-vf", "scale=1:1", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+            ])
+            self.assertEqual(dominant(rgb), color)
+
+    def test_append_to_active_and_saved_montage(self):
+        blue, green, red = saved_plays(self.desk)
+        with clipper(self.desk, self.tmp_path, video=False) as (keys, pixel, mouse, showing):
+            wait_until(lambda: pixel() == "blue")
+            keys("a", "Down", "Return")
+            wait_until(lambda: pixel() == "blue" and showing("Studio"))
+            keys("Right", "i", "ctrl+1", "ctrl+q")
+            wait_until(lambda: showing("Studio") and pixel() == "blue")
+            mouse(1161, 605, "click", "1")
+            wait_until(lambda: pixel() == "green")
+            keys("a", "Return")
+            wait_until(lambda: showing("Studio") and pixel() == "green")
+            keys("ctrl+z")
+            wait_until(lambda: pixel() == "blue")
+            keys("ctrl+y")
+            wait_until(lambda: pixel() == "green")
+            mouse(1060, 141, "click", "1")
+            keys("t", "i", "g", "h", "t", "Escape", "Escape")
+            studio = self.desk.inbox / "studio"
+            wait_until(lambda: list(studio.glob("*/project.json")))
+            [project] = studio.glob("*/project.json")
+            original = json.loads(project.read_text())
+            self.assertEqual(original["brief"], "tight")
+            self.assertEqual([c["file"] for c in original["sequence"]], [blue, green])
+            self.assertApprox(original["sequence"][0]["start"], 1)
+            wait_until(lambda: showing("Library"))
+            keys("ctrl+f", "r", "e", "d", "Return")
+            wait_until(lambda: pixel() == "red")
+            keys("a")
+            mouse(978, 616, "click", "1")
+            mouse(1110, 170, "click", "1")
+            wait_until(lambda: showing("Studio") and pixel() == "red")
+            keys("ctrl+s")
+            wait_until(lambda: json.loads(project.read_text())["rev"] == original["rev"] + 1)
+            updated = json.loads(project.read_text())
+            self.assertEqual(updated["brief"], original["brief"])
+            self.assertEqual(updated["sequence"][:-1], original["sequence"])
+            self.assertEqual(updated["sequence"][-1]["file"], red)
+
+    def test_native_finder_opens_editable_cut_and_exports(self):
+        use_media(self.media, self.desk.root)
+        (CombatLog(self.desk.logs, T0 - 5)
+         .zone(T0, 529, "Arathi Basin")
+         .kill(T0 + 10, foe("Vexen"))
+         .kill(T0 + 14, foe("Kaelen"))
+         .write())
+        with clipper(self.desk, self.tmp_path, video=False) as (keys, _, _, showing):
+            keys("ctrl+shift+f", "a", "r", "a", "t", "h", "i", "Tab", "k", "a", "e", "l", "e", "n", "Return")
+            time.sleep(0.8)
+            keys("Return")
+            wait_until(lambda: showing("Clip"))
+            time.sleep(0.8)
+            keys("ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertEqual([e["who"] for e in meta["events"]], ["Vexen", "Kaelen"])
+        self.assertApprox(meta["start"], 0)
+        self.assertApprox(meta["end"], 19)
+
+    def test_native_studio_opens_short_project_and_saves_revision(self):
+        blue, _, _ = saved_plays(self.desk)
+        project_id = uuid.uuid4().hex
+        folder = self.desk.inbox / "studio" / project_id
+        (folder / "renders").mkdir(parents=True)
+        project_path = folder / "project.json"
+        project_path.write_text(json.dumps({
+            "id": project_id,
+            "rev": 1,
+            "updated": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z"),
+            "title": "Short test",
+            "format": "short",
+            "brief": "Cut tight.",
+            "clips": [blue],
+        }))
+
+        with clipper(self.desk, self.tmp_path, video=False) as (keys, pixel, _, showing):
+            wait_until(lambda: pixel(390) == "blue")
+            keys("ctrl+o")
+            wait_until(lambda: showing("Studio") and pixel(450) == "blue")
+            keys("Right", "i", "ctrl+s")
+            wait_until(lambda: json.loads(project_path.read_text())["rev"] == 2)
+        saved = json.loads(project_path.read_text())
+        self.assertEqual(saved["format"], "short")
+        self.assertEqual(saved["brief"], "Cut tight.")
+        self.assertApprox(saved["sequence"][0]["start"], 1)
 
 
-def test_native_studio_opens_short_project_and_saves_revision(desk, tmp_path):
-    blue, _, _ = saved_plays(desk)
-    desk.start()
-    created = desk.request("/api/project", {
-        "title": "Short test",
-        "format": "short",
-        "brief": "Cut tight.",
-        "clips": [blue],
-    }, {"Content-Type": "application/json"})
-    assert created.status == 200
-    project_id = created.json()["id"]
-    desk.stop()
-
-    with clipper(desk, tmp_path, video=False) as (keys, pixel, _, showing):
-        wait_until(lambda: pixel(390) == "blue")
-        keys("ctrl+o")
-        wait_until(lambda: showing("Studio") and pixel(450) == "blue")
-        keys("Right", "i", "ctrl+s")
-        project_path = desk.inbox / "studio" / project_id / "project.json"
-        wait_until(lambda: json.loads(project_path.read_text())["rev"] == 2)
-    saved = json.loads(project_path.read_text())
-    assert saved["format"] == "short"
-    assert saved["brief"] == "Cut tight."
-    assert saved["sequence"][0]["start"] == pytest.approx(1, abs=0.1)
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

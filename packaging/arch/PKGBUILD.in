@@ -1,36 +1,32 @@
 pkgname=pepite
 pkgver=@VERSION@
 pkgrel=1
-pkgdesc='Record World of Warcraft sessions and edit clips on Linux'
+pkgdesc='Native World of Warcraft clip editor and background recorder'
 arch=('x86_64')
 url='https://github.com/Binoui/pepite'
 license=('MIT' 'Apache-2.0')
-depends=('python' 'ffmpeg' 'mpv' 'glibc' 'libgcc' 'libxcb' 'libxkbcommon'
-         'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'glib2' 'systemd' 'xdg-utils')
+depends=('ffmpeg' 'mpv' 'glibc' 'libgcc' 'libxcb' 'libxkbcommon'
+         'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'glib2')
 optdepends=('vulkan-driver: run the native editor with the driver for your GPU'
+            'systemd: autostart background recording'
             'hyprland: detect the monitor for recording'
             'gpu-screen-recorder: record gameplay'
             'libnotify: show recording notifications')
-makedepends=('uv' 'rustup' 'clang' 'pkgconf')
+makedepends=('rustup' 'clang' 'pkgconf' 'python')
 options=('!debug' '!buildflags')
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('@SHA256@')
 
 build() {
-    cd "$srcdir/$pkgname-$pkgver"
-    UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --python /usr/bin/python --only-group build --no-install-project
-    uv build --offline --python .venv/bin/python --wheel --no-build-isolation
-
-    cd native
+    cd "$srcdir/$pkgname-$pkgver/native"
     cargo build --release --locked --target-dir "${CARGO_TARGET_DIR:-target}"
 }
 
 package() {
     cd "$srcdir/$pkgname-$pkgver"
-    # installer writes its interpreter path into both launchers.
-    PYTHONPATH="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
-        /usr/bin/python -S -m installer --destdir "$pkgdir" dist/*.whl
-    install -Dm755 "${CARGO_TARGET_DIR:-$PWD/native/target}/release/pepite-desktop" "$pkgdir/usr/bin/pepite-desktop"
+    local target="${CARGO_TARGET_DIR:-$PWD/native/target}/release"
+    install -Dm755 "$target/pepite" "$pkgdir/usr/bin/pepite"
+    install -Dm755 "$target/pepite-desktop" "$pkgdir/usr/bin/pepite-desktop"
 
     local licenses="$pkgdir/usr/share/licenses/$pkgname"
     install -Dm644 LICENSE "$licenses/LICENSE"

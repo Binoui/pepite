@@ -1,48 +1,60 @@
 # Pépite
 
-Pépite is a native World of Warcraft clip editor and background recorder built with GPUI and libmpv.
+Pépite is a pure-Rust World of Warcraft clip editor and background recorder built with GPUI and libmpv.
 Find a play across recordings, cut clips with synchronized combat timelines, and arrange or hand off edits in Studio.
 You can [open your own recording](#open-a-recording) or [try a sample](#try-a-sample) without WoW or a recorder.
 
-- If you enable background recording on Linux, `gpu-screen-recorder` records the screen and the game's sound
-  in 6 s HLS pieces while a supported game runs.
-- The oldest sessions are deleted once the folder passes a size cap (120 GB by default).
-- Keep any range of a session as a hardlinked session that rotation never deletes until you choose **Unkeep**.
-- **Alt+F10** opens Pépite. **Alt+F12** tags the moment right after a play.
-  **Alt+F11** starts a new part of a long session.
-- Pépite draws the game's combat activity and moments under the timeline. Exported WoW clips get
-  inbox metadata (`.json`) and rich gameplay timelines (`.pepite.json`) beside the MP4.
-- The local Python API service uses the standard library and listens on `127.0.0.1` only.
+- **Single native stack**: `pepite-desktop` (GPUI + libmpv) and `pepite` (CLI + Linux background recorder) run
+  directly on your local folders — no Python runtime, no web server, and no background daemon required for editing.
+- **Cross-platform editor**: GPUI + libmpv support Linux, macOS, and Windows for importing recordings, syncing WoW
+  combat logs, cutting clips, running Finder, and editing/rendering in Studio.
+- **Background recording (Linux)**: `gpu-screen-recorder` captures the screen and game audio in 6 s HLS pieces while a
+  supported game runs, rotating oldest unkept sessions past a size cap (120 GB by default).
+- **Keep & hotkeys**: Keep any range of a session as a hardlinked session that rotation never deletes until you choose
+  **Unkeep**. **Alt+F10** opens Pépite, **Alt+F12** tags a live moment, **Alt+F11** splits a live session into a new part.
+- **Combat timelines & gameplay companions**: Exported WoW clips get inbox metadata (`.json`) and rich gameplay
+  timelines (`.pepite.json`) beside the MP4.
 
 ## Install
 
-On **Arch Linux x86_64**, the [Arch package](packaging/arch/INSTALL.md) installs
-the desktop app and local service together. You can [build the bundle](CONTRIBUTING.md#build-the-arch-package)
-from a checkout. Choose one installation method so the desktop app and service stay in sync.
+On **Arch Linux x86_64**, the [Arch package](packaging/arch/INSTALL.md) installs both `pepite` and `pepite-desktop`.
+You can also [build the bundle](CONTRIBUTING.md#build-the-arch-package) from a checkout.
 
 ### Build from source
 
-Install `uv`, Rust via `rustup` (`native/rust-toolchain.toml` pins the toolchain), FFmpeg with `ffprobe`,
-`libx264` and AAC support, a C toolchain, `pkg-config`, `libmpv`, `libxcb`, `libxkbcommon` with X11 support,
-and a Vulkan driver. On Arch Linux:
+Install Rust via `rustup` (`native/rust-toolchain.toml` pins the toolchain), FFmpeg with `ffprobe`, `libx264`, and AAC
+support, and `libmpv`.
+
+On **Arch Linux**:
 
 ```bash
-sudo pacman -S --needed ffmpeg uv rustup clang pkgconf mpv libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader
-uv tool install git+https://github.com/Binoui/pepite
+sudo pacman -S --needed ffmpeg rustup clang pkgconf mpv libxcb libxkbcommon libxkbcommon-x11 vulkan-icd-loader
 ```
 
-From a checkout, build the GPUI binary and launch Pépite:
+On **macOS** (Homebrew):
+
+```bash
+brew install ffmpeg mpv pkgconf
+```
+
+On **Windows**: install `ffmpeg` and `mpv` (with `libmpv` development libraries on your library path) alongside the
+MSVC Rust toolchain.
+
+From a checkout, build and launch Pépite:
 
 ```bash
 (cd native && cargo build --release --locked)
-PATH="$PWD/native/target/release:$PATH" uv run pepite open
+./native/target/release/pepite open
 ```
 
-To keep `pepite-desktop` on your path, run `(cd native && cargo install --locked --path .)`
-and include Cargo's bin directory in `PATH`. `pepite open` and `pepite desktop` reuse the local
-`pepite` service or start it through your systemd user session without starting capture.
-Without systemd, keep `pepite serve` running in another terminal and launch `pepite-desktop` directly
-with the same `PEPITE_PORT`.
+To install both `pepite` and `pepite-desktop` into `~/.cargo/bin`:
+
+```bash
+(cd native && cargo install --locked --path .)
+```
+
+You can launch `pepite-desktop` directly or via `pepite open` / `pepite desktop`. No background server or systemd
+session is required for editing.
 
 ## Try a sample
 
@@ -55,12 +67,11 @@ open **Clip**, then choose **Clip** beside the double kill. Press **P** to previ
 the cut and **Ctrl+Enter** to export it.
 The MP4 and JSON stay in the `sample` folder under your export folder, normally
 `~/Videos/pepite/sample`. Run the sample command again to see those clips in its Library.
-Closing the window removes the temporary recording and log. The sample uses its own
-local server and needs no systemd session or Hyprland.
+Closing the window removes the temporary recording and log.
 
 ## Open a recording
 
-1. Run `pepite open`.
+1. Run `pepite open` (or `pepite-desktop`).
 2. Choose **Import** (**Ctrl+I**) or drop one MP4 or MKV onto the window. Use H.264 video
    with either no audio or one AAC track. Pépite copies MP4s and remuxes MKVs to MP4
    without re-encoding.
@@ -130,12 +141,13 @@ Switching modes pauses playback while keeping picks, unfinished trims, and undo 
   to protect a range from rotation, or **Unkeep** to release a kept session.
 - **Export**: Choose **E** (**Exact cut**, re-encoded H.264/AAC) or **F** (**Fast copy**, stream-copied
   at keyframes). Press **P** to preview and **Ctrl+Enter** to export. Press **S** to reveal the saved MP4
-  in your file manager (requires `gdbus` and an `org.freedesktop.FileManager1` file manager).
+  in your file manager (`gdbus` on Linux, Finder on macOS, Explorer on Windows).
 
 ### Read the gameplay behind a clip
 
 When Pépite can match WoW gameplay to an exported clip, it writes `<clip>.pepite.json` beside the
 MP4 and `<clip>.json` inbox entry. Times follow the saved MP4, including any Fast copy lead-in.
+Run `pepite read <clip>.pepite.json` to validate and inspect a companion file.
 The [optional WoW addon](docs/wow-addon.md) adds in-game tags, duel outcomes, flag captures, and
 scoreboard stats. After `/reload` or logout, run `pepite retag --gameplay` to refresh earlier
 companions without overwriting hand-edited files. See [docs/clip-format/README.md](docs/clip-format/README.md).
@@ -157,8 +169,8 @@ companions without overwriting hand-edited files. See [docs/clip-format/README.m
 
 ### Send a brief to T3 Code
 
-Install the `t3` CLI and set `PEPITE_T3_PROJECT` to an editing project's absolute path or ID before
-starting the `pepite` service. Choose **Review prompt**, then **Send to T3**. Later revisions for
+Install the `t3` CLI and set `PEPITE_T3_PROJECT` to an editing project's absolute path or ID in your
+environment before launching Pépite. Choose **Review prompt**, then **Send to T3**. Later revisions for
 the same project target reuse the existing thread.
 
 ## Set up background recording (Linux)
@@ -171,17 +183,18 @@ yay -S gpu-screen-recorder      # AUR
 mkdir -p ~/Videos/wow-sessions
 ```
 
-Add these lines to your Hyprland config (use `/usr/bin/pepite` for the Arch package):
+Add these lines to your Hyprland config (use `/usr/bin/pepite` for the Arch package, or `~/.cargo/bin/pepite`
+if installed with Cargo):
 
 ```ini
 env = PEPITE_DIR,/home/YOU/Videos/wow-sessions
 env = PEPITE_WOW,/path/to/World of Warcraft
 
-exec-once = ~/.local/bin/pepite autostart
+exec-once = /usr/bin/pepite autostart
 
-bind = ALT, F10, exec, ~/.local/bin/pepite open
-bind = ALT, F11, exec, ~/.local/bin/pepite split
-bind = ALT, F12, exec, ~/.local/bin/pepite tag
+bind = ALT, F10, exec, /usr/bin/pepite open
+bind = ALT, F11, exec, /usr/bin/pepite split
+bind = ALT, F12, exec, /usr/bin/pepite tag
 ```
 
 <details>
@@ -195,70 +208,73 @@ set `PEPITE_CS2` to the `Counter-Strike Global Offensive` folder and run setup a
 
 ## Settings
 
-All settings are optional environment variables passed to both background services:
+All settings are optional environment variables:
 
 | Variable | Default | What |
 | --- | --- | --- |
 | `PEPITE_DIR` | `~/Videos/wow-sessions` | Recording folder (uses `/mnt/storage/wow-sessions` if present) |
 | `PEPITE_INBOX` | `~/Videos/pepite` | Exported clips, imports, and Studio projects |
 | `PEPITE_T3_PROJECT` | unset | Optional T3 Code project path or ID for direct handoff |
-| `PEPITE_WOW` | Steam/Proton prefix path | WoW install folder for combat logs and addon saves |
+| `PEPITE_WOW` | OS default WoW folder | WoW install folder for combat logs and addon saves |
 | `PEPITE_CAP_GB` | `120` | Delete oldest unkept sessions past this size |
 | `PEPITE_PROC` | `Wow.exe` | WoW process name that starts a recording |
 | `PEPITE_AUDIO` | `World of Warcraft` | PipeWire application whose sound is recorded for WoW |
 | `PEPITE_CS2` | discovered via Steam | CS2 install folder for `pepite setup cs2` |
 | `PEPITE_CS2_PORT` | `8766` | Loopback port for CS2 Game State Integration POSTs |
 | `PEPITE_CS2_PROC` | `cs2` | CS2 process name that starts a recording |
-| `PEPITE_PORT` | `8765` | Local API service port |
 | `PEPITE_HOST` | (any) | Only autostart on the machine with this hostname |
 | `GSR_MONITOR` | `DP-3` if present, else focused | Monitor to record (`hyprctl monitors`) |
 
-Logs: `journalctl --user -u pepite-recorder -u pepite -f`.
+Recorder logs: `journalctl --user -u pepite-recorder -f`.
 
 ## Working on it
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for sample sessions and Arch packaging.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for sample sessions, testing, and Arch packaging.
 
 ```bash
-(cd native && cargo test --locked && cargo build --locked)
-PEPITE_DESKTOP="$PWD/native/target/debug/pepite-desktop" uv run pytest -q
+(cd native && cargo fmt --check && cargo test --release --locked && cargo build --release --locked)
+PEPITE_DESKTOP="$PWD/native/target/release/pepite-desktop" python3 tests/test_native.py
 ```
 
 ```
 native/src/
-  main.rs           window lifecycle, per-recording drafts and clip commands
-  library.rs        mode changes, playback, Finder state, ordered picks and projects
-  ingest.rs         file picker, drop handling and combat log sync/adjust/detach
-  ui.rs             GPUI controls, live Tag/Split, dynamic moment filters and video ruler
-  ui/library.rs     Library navigation, gallery and projects
-  ui/library/       saved clip review, recording cards and Finder view
-  ui/overview.rs    game timeline, combat activity, zone readout and moment markers
-  cut.rs            in and out marks, trim handles and zoom
-  desk.rs           local service API client and montage playback URLs
-  desk/ingest.rs    recording and combat log upload/sync endpoints
-  montage.rs        ordered source ranges, selection and undo history
-  studio.rs         project editing, format/brief/handoff and sequence playback
-  studio/view.rs    GPUI sequence, trim controls, brief/T3 handoff and versions/history
+  lib.rs            pepite_core library root
+  bin/pepite.rs     pepite CLI (open, desktop --sample, tag, split, retag, read, watch, autostart, setup cs2)
+  main.rs           pepite-desktop GPUI window lifecycle, drafts, and clip commands
+  desk.rs           in-process bridge between GPUI views and pepite_core::core::Desk
+  desk/ingest.rs    recording import and combat log sync/adjust/detach
+  library.rs        mode changes, playback, Finder state, ordered picks, and projects
+  ingest.rs         file picker, drop handling, and combat log sync UI
+  ui.rs             GPUI controls, live Tag/Split, dynamic moment filters, and video ruler
+  ui/library.rs     Library navigation, gallery, and projects
+  ui/library/       saved clip review, recording cards, and Finder view
+  ui/overview.rs    game timeline, combat activity, zone readout, and moment markers
+  cut.rs            in and out marks, trim handles, and zoom
+  montage.rs        ordered source ranges, selection, and undo history
+  studio.rs         project editing, format/brief/handoff, and sequence playback
+  studio/view.rs    GPUI sequence, trim controls, brief/T3 handoff, and versions/history
   player.rs         libmpv playback on a worker thread
-src/pepite/
-  cli.py            the pepite command: hotkeys, autostart, desktop launch and services
-  sample.py         synthetic WoW recording and private server for `pepite desktop --sample`
-  config.py         environment settings
-  imports.py        local copies of MP4 and MKV recordings
-  store.py          sessions folder: pieces, parts, splits, tags, pruning
-  clock.py          time bases: wall clock, session, part, clip
-  recorder.py       starts and stops gpu-screen-recorder with the game
-  timeline.py       game events aligned with a recording
-  export.py         clip export, event timing and inbox metadata
-  gameplay.py       local .pepite.json clip companions
-  studio.py         project files, renders and version discovery
-  montage.py        source checks and FFmpeg montage export
-  handoff.py        edit prompts, handoff history and optional T3 dispatch
-  desk.py           application operations backing the local HTTP API
-  server.py         headless local HTTP API and media server
-  ffmpeg.py         duration, frame extraction and cuts
-  games/            game registry (WoW combat log/addon/Finder, CS2 GSI)
-tests/
+  core/
+    mod.rs          Desk facade over store, inbox, imports, studio, handoff, and timelines
+    config.rs       cross-platform environment settings
+    store.rs        sessions folder: HLS pieces, parts, splits, tags, keep/unkeep, pruning
+    clock.rs        time bases: wall clock, session, part, clip (with clock-jump detection)
+    ffmpeg.rs       duration, frame extraction, Fast copy span probing, and Exact/Fast cuts
+    imports.rs      local copies of MP4/MKV recordings and sync.json persistence
+    export.rs       clip export, sidecar metadata, posters, retag, and cross-platform reveal
+    gameplay.rs     .pepite.json companion publisher and SHA-256 tamper protection
+    clip_format.rs  clip format 0.2 validator, reader, and prompt summaries
+    montage.rs      source checks and 1080p30 FFmpeg montage concat encoding
+    studio.rs       project files, optimistic revisions, renders, and version discovery
+    handoff.rs      edit prompts, handoff history, and optional T3 CLI dispatch
+    sample.rs       synthetic WoW sample generator for `pepite desktop --sample`
+    recorder.rs     Linux background recorder (`gpu-screen-recorder` + `/proc` + Hyprland)
+    games/
+      mod.rs        Timelines orchestrator and session summaries
+      wow/          WoW combat log parser, SavedVariables addon enricher, Finder, and sync snapshots
+      cs2/          CS2 timeline builder, GSI HTTP collector, and Steam library setup
+native/tests/       Rust integration tests (core, Lua 5.1 addon round-trip, CS2 GSI, CLI, recorder)
+tests/              Xvfb GPUI window tests (`test_native.py`), Lua harness, and fixtures
 ```
 
 ## License

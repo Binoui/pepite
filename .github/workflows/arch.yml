@@ -22,9 +22,9 @@ jobs:
       - name: Install build and test dependencies
         run: |
           pacman -Sy --needed --noconfirm archlinux-keyring
-          pacman -Su --needed --noconfirm git python uv rustup clang pkgconf \
+          pacman -Su --needed --noconfirm git python rustup clang pkgconf \
             mpv libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader \
-            fontconfig glib2 ffmpeg mesa xdg-utils ttf-dejavu xorg-server-xvfb \
+            fontconfig glib2 ffmpeg mesa ttf-dejavu xorg-server-xvfb \
             xdotool imagemagick vulkan-swrast lua51
           useradd --create-home --user-group builder
 
@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the release binary and build the package as builder
+      - name: Test the release binaries and build the package as builder
         run: |
           chown -R builder:builder "$GITHUB_WORKSPACE"
           setpriv --reuid=builder --regid=builder --clear-groups --no-new-privs --reset-env \
@@ -43,18 +43,12 @@ jobs:
             cd native
             rustup toolchain install --no-self-update
             rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+            cargo fmt --check
             cargo test --release --locked
             cargo build --release --locked
           )
-          uv sync --locked --group build --no-install-project --python /usr/bin/python
-          PYTHONPATH="$PWD/src" .venv/bin/python tests/test_wow_addon.py
-          PYTHONPATH="$PWD/src" PEPITE_DESKTOP="$CARGO_TARGET_DIR/release/pepite-desktop" \
-            .venv/bin/python -m pytest -q -rs --junitxml="$HOME/tests.xml"
-          test -s "$HOME/tests.xml"
-          if grep -q '<skipped' "$HOME/tests.xml"; then
-            echo 'Arch CI requires all tests to run.' >&2
-            exit 1
-          fi
+          PEPITE_DESKTOP="$CARGO_TARGET_DIR/release/pepite-desktop" \
+            /usr/bin/python tests/test_native.py
 
           tag=()
           if [[ $2 == refs/tags/* ]]; then
@@ -80,7 +74,7 @@ jobs:
       - name: Install the window test tools
         run: |
           pacman -Sy --needed --noconfirm archlinux-keyring
-          pacman -Su --needed --noconfirm xorg-server-xvfb xdotool imagemagick ttf-dejavu vulkan-swrast
+          pacman -Su --needed --noconfirm python xorg-server-xvfb xdotool imagemagick ttf-dejavu vulkan-swrast
           useradd --create-home --user-group tester
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333

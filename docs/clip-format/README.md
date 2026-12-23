@@ -1,16 +1,16 @@
 # Pépite clip format 0.2
 
 Pépite writes `duel.pepite.json` beside `duel.mp4` when it can match gameplay
-to the video. The [exporter](../../src/pepite/export.py) still writes
+to the video. The [exporter](../../native/src/core/export.rs) still writes
 `duel.json` for the inbox. Version 0.2 is provisional.
 
 ## What an editor sees
 
-Run the [reader](read.py) on the synthetic [duel](duel.pepite.json) or
+Run `pepite read` on the synthetic [duel](duel.pepite.json) or
 [flag run](carry.pepite.json). It needs no game files or video.
 
 ```sh
-uv run --script docs/clip-format/read.py docs/clip-format/duel.pepite.json
+pepite read docs/clip-format/duel.pepite.json
 ```
 
 ```text
