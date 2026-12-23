@@ -1,9 +1,8 @@
 # Pépite on Arch Linux x86_64
 
-One package installs the local Python service, web editor and native Clipper.
+One package installs the local Python API service and the native GPUI desktop app.
 Use an up-to-date Arch system. The desktop editor needs X11 or Wayland and
-a working Vulkan driver for your GPU. The web editor needs a browser with H.264
-support. Background recording is optional and requires separate setup.
+a working Vulkan driver for your GPU. Background recording is optional and requires separate setup.
 
 ## Install
 
@@ -22,10 +21,10 @@ Keep the bundle for rollback. Update Arch and install the single package in this
 ```sh
 sudo pacman -Syu
 sudo pacman -U ./pepite-*.pkg.tar.zst
-type -a pepite pepite-desktop clipdesk
+type -a pepite pepite-desktop
 ```
 
-All three commands should resolve to `/usr/bin` first. If you previously
+Both commands should resolve to `/usr/bin` first. If you previously
 installed with uv or Cargo, check for older commands in `~/.local/bin`
 or `~/.cargo/bin`. For this shell, run `export PATH="/usr/bin:$PATH"`
 and check again. Close any running older version before launching Pépite.
@@ -39,19 +38,18 @@ and check again. Close any running older version before launching Pépite.
 3. Look in `~/Videos/pepite/sample` for the MP4 and JSON files.
    If you set `PEPITE_INBOX`, look in its `sample` subfolder instead.
 
-Run `pepite desktop` in your systemd user session. Choose **Import** in
+Run `pepite open` (or `pepite desktop`) in your systemd user session. Choose **Import** in
 Library or drop an H.264 MP4 or MKV with one AAC track or no audio into
 the window. You can trim immediately or match a WoW log first.
 Pépite stores a copy in the inbox. Allow twice the file size for an MKV.
 Press **Ctrl+1** to review saved clips, then **A** to add each one to a
-montage. Choose **Open in Studio** to arrange and export it. Run
-`pepite open` to view the same library in the web editor.
+project. Choose **Open in Studio** to arrange, brief, send to T3, or export it.
 Without a systemd user session, keep `pepite serve` running in another
-terminal and open http://127.0.0.1:8765/ in your browser.
+terminal and launch `pepite-desktop`.
 
 ## Upgrade, roll back or remove
 
-Finish any recording and save your project. Close all Pépite windows and tabs.
+Finish any recording and save your project. Close all Pépite windows.
 Stop any manually started service with Ctrl+C. For systemd, stop the active
 user units with `systemctl --user stop pepite-recorder.service pepite.service`.
 A unit that was never started may be missing.
@@ -73,5 +71,5 @@ if an older package no longer runs.
 `COMMIT` identifies the source archive. `PKGBUILD` checks that archive before
 building. See CONTRIBUTING.md inside the source for build requirements.
 `DEPENDENCIES.txt` lists runtime, optional and build dependencies.
-Find the MIT license, hls.js notices and Rust dependency notices in
+Find the MIT license and Rust dependency notices in
 `/usr/share/licenses/pepite/` after installation.

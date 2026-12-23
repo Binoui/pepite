@@ -1,9 +1,10 @@
+mod finder;
 mod recordings;
 mod saved;
 
 use super::*;
 use crate::{
-    library::{Poster, Shelf},
+    library::{FindField, Poster, Shelf},
     montage::MAX_CUTS,
     studio::Target,
 };
@@ -34,6 +35,16 @@ impl Clipper {
         if m.alt || ev.is_held && !self.browser.searching && !matches!(key, "up" | "down") {
             return;
         }
+        if m.control && m.shift && key.eq_ignore_ascii_case("f") {
+            self.shelf(Find, cx);
+            self.browser.finder.focus = Some(FindField::Zone);
+            cx.notify();
+            return;
+        }
+        if self.browser.shelf == Find {
+            self.finder_key(ev, cx);
+            return;
+        }
         if m.control && key == "f" {
             self.browser.searching = true;
         } else if self.browser.searching {
@@ -56,7 +67,7 @@ impl Clipper {
                     self.reconcile(cx);
                 }
                 (true, "o", _) => {
-                    if let Some(p) = self.library.projects.iter().find(|p| p.format == "montage") {
+                    if let Some(p) = self.library.projects.first() {
                         self.project(p.clone(), cx);
                     }
                 }
@@ -116,9 +127,10 @@ impl Clipper {
                 .child(format!("Add {} to a project", count(b.picks.len(), "clip")));
         } else {
             for (shelf, title, n) in [
-                (Saved, "Saved clips", self.library.clips.len()),
-                (Recordings, "Recordings", self.library.recordings.len()),
-                (Projects, "Projects", self.library.projects.len()),
+                (Saved, "Saved clips", Some(self.library.clips.len())),
+                (Recordings, "Recordings", Some(self.library.recordings.len())),
+                (Projects, "Projects", Some(self.library.projects.len())),
+                (Find, "Find a play", b.finder.searched.then_some(b.finder.results.len())),
             ] {
                 let active = b.shelf == shelf;
                 tabs = tabs.child(
@@ -132,14 +144,16 @@ impl Clipper {
                         .when(active, |d| d.border_b_2().border_color(rgb(LIGHT)))
                         .hover(|d| d.text_color(rgb(LIGHT)))
                         .child(title)
-                        .child(
-                            div()
-                                .rounded_md()
-                                .px_1p5()
-                                .text_size(px(11.))
-                                .bg(rgb(if active { 0x373a41 } else { 0x22242a }))
-                                .child(n.to_string()),
-                        )
+                        .when_some(n, |d, n| {
+                            d.child(
+                                div()
+                                    .rounded_md()
+                                    .px_1p5()
+                                    .text_size(px(11.))
+                                    .bg(rgb(if active { 0x373a41 } else { 0x22242a }))
+                                    .child(n.to_string()),
+                            )
+                        })
                         .on_click(cx.listener(move |app, _, _, cx| app.shelf(shelf, cx))),
                 );
             }
@@ -190,8 +204,10 @@ impl Clipper {
                 app.browser.searching = true;
                 cx.notify()
             }));
-        let mut head =
-            row().flex_none().gap_3().h(px(if short { 52. } else { 70. })).child(tabs).child(input);
+        let mut head = row().flex_none().gap_3().h(px(if short { 52. } else { 70. })).child(tabs);
+        if b.shelf != Find {
+            head = head.child(input);
+        }
         if matches!(b.shelf, Saved | Recordings) {
             let mut toggle =
                 row().p(px(3.)).gap_1().rounded_md().border_1().border_color(rgb(LINE)).bg(rgb(PANEL));
@@ -294,27 +310,18 @@ impl Clipper {
         }
         let query = self.browser.query.trim().to_lowercase();
         for (i, p) in self.library.projects.iter().enumerate() {
-            let desktop = p.format == "montage";
-            if !p.title.to_lowercase().contains(&query)
-                || adding && !desktop
-                || self.studio.read(cx).editing(p)
-            {
+            if !p.title.to_lowercase().contains(&query) || self.studio.read(cx).editing(p) {
                 continue;
             }
             let cuts = p.sequence.as_deref().map_or(p.clips.len(), |seq| seq.len());
-            let details = format!(
-                "{}  ·  {}  ·  {}",
-                if desktop { "Montage" } else { "Web project" },
-                count(cuts, "cut"),
-                count(p.versions.len(), "version")
-            );
-            let action = if adding {
-                "Add to project"
-            } else if desktop {
-                "Open in Studio"
-            } else {
-                "Open in web Studio"
+            let kind = match p.format.as_str() {
+                "short" => "Short",
+                "highlight" => "Highlight",
+                _ => "Montage",
             };
+            let details =
+                format!("{kind}  ·  {}  ·  {}", count(cuts, "cut"), count(p.versions.len(), "version"));
+            let action = if adding { "Add to project" } else { "Open in Studio" };
             let project = p.clone();
             body = body.child(
                 row()
@@ -407,6 +414,7 @@ impl Clipper {
             Shelf::Saved => self.saved_clips(w, cx),
             Shelf::Recordings => self.recordings(w, cx),
             Shelf::Projects | Shelf::Destination => self.projects(cx),
+            Shelf::Find => self.finder_view(w, cx),
         };
         div()
             .size_full()

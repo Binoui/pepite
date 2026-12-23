@@ -110,7 +110,7 @@ def desktop(folder):
     assert [(e["who"], e["t"]) for e in meta["events"]] == [("Ember", 6), ("Frost", 8)], meta
 
 
-def web(inbox):
+def api(inbox):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -137,9 +137,6 @@ def web(inbox):
     with running("pepite", "serve", env=dict(os.environ, PEPITE_PORT=str(port))):
         state = wait_for("pepite serve", ready)
         assert state["inbox"] == str(inbox), state
-        page = request("/")
-        for asset in ("/main.js", "/hls.min.js", "/style.css", "/workspace.css"):
-            assert asset.encode() in page and request(asset), asset
 
         source = inbox.parent / "raid.mp4"
         subprocess.run([
@@ -178,5 +175,5 @@ if __name__ == "__main__":
                           LIBGL_ALWAYS_SOFTWARE="1", VK_LOADER_DRIVERS_SELECT="lvp*",
                           PULSE_SERVER="unix:/dev/null", ALSOFT_DRIVERS="null",
                           PEPITE_DIR=f"{home}/sessions", PEPITE_INBOX=str(inbox))
-        web(inbox)
+        api(inbox)
         desktop(inbox / "sample")

@@ -82,6 +82,22 @@ def test_montage_brief_and_cuts_share_a_revision(desk, cuts):
 
 
 @needs_ffmpeg
+def test_native_studio_supports_short_and_highlight_formats(desk, cuts):
+    draft = post(desk, "montage", dict(title="Duel Short", format="short", sequence=cuts[:1], brief="Keep it tight."))
+    assert draft["format"] == "short" and draft["sequence"] == cuts[:1]
+    prepared = post(desk, "prompt", dict(id=draft["id"], rev=draft["rev"]))
+    assert "vertical 9:16 Short" in prepared["prompt"]
+    receipt = post(desk, "handoff", dict(id=draft["id"], rev=draft["rev"], version=prepared["version"],
+                                         token=prepared["token"], action="copy"))
+    assert receipt["action"] == "Copied"
+    updated = post(desk, "montage", dict(id=draft["id"], rev=draft["rev"], title="Duel Highlight",
+                                         format="highlight", sequence=cuts, brief="Show the opener."))
+    assert updated["format"] == "highlight" and len(updated["history"]) == 1
+    rendered = post(desk, "render", dict(id=updated["id"], rev=updated["rev"]))["file"]
+    assert rendered.endswith(".mp4")
+
+
+@needs_ffmpeg
 def test_invalid_sources_and_ranges(desk, cuts):
     (desk.inbox / "linked.mp4").symlink_to(desk.inbox / "sound.mp4")
     (desk.inbox / "broken.mp4").write_bytes(b"bad")

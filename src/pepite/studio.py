@@ -125,7 +125,7 @@ class Studio:
 
     def save_montage(self, payload: dict) -> dict:
         cuts = montage.sequence(payload.get("sequence"))
-        fields = _fields(dict(title=payload.get("title"), format="montage",
+        fields = _fields(dict(title=payload.get("title"), format=payload.get("format", "montage"),
                               brief=payload.get("brief", ""), clips=montage.clip_names(cuts)))
         montage.check_ranges(cuts, montage.sources(self.inbox, fields["clips"]))
         return self._save(payload, {**fields, "sequence": cuts})
@@ -139,8 +139,6 @@ class Studio:
                 current = self._revision(project_id, rev)
                 existing = current["clips"]
                 if "sequence" in fields:
-                    if current["format"] != "montage":
-                        raise ValueError("Choose a montage project.")
                     if "brief" not in payload:
                         fields["brief"] = current["brief"]
                 elif "sequence" in current:
@@ -166,8 +164,6 @@ class Studio:
 
     def render_montage(self, project_id: str, rev: int) -> str:
         project = self._revision(project_id, rev)
-        if project["format"] != "montage":
-            raise ValueError("Choose a montage project.")
         folder = self.root / project_id / "renders"
         if folder.is_symlink() or not folder.is_dir():
             raise ValueError("Invalid renders directory.")

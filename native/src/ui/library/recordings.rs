@@ -91,6 +91,22 @@ impl Clipper {
                         .child(cover.w(px(height * 16. / 9.)))
                         .child(title),
                 )
+                .when(r.imported, |d| {
+                    let name = r.part.name().to_owned();
+                    d.child(
+                        command(("remove-import", i), "Remove", cx, move |app, cx| {
+                            app.remove_import(name.clone(), cx)
+                        })
+                        .text_color(rgb(0xff9d98)),
+                    )
+                })
+                .when(r.kept, |d| {
+                    let name = r.part.name().to_owned();
+                    d.child(
+                        command(("unkeep", i), "Unkeep", cx, move |app, cx| app.unkeep(name.clone(), cx))
+                            .text_color(rgb(MUTED)),
+                    )
+                })
                 .when(r.duration >= 0.5, |d| {
                     d.child(
                         command(("last", i), "Last 30s", cx, move |app, cx| app.last_seconds(i, cx))
@@ -116,7 +132,7 @@ impl Clipper {
         let moments = self.browser.latest.as_ref().map_or(&[][..], |latest| latest.game.moments.as_slice());
         let status = if let Some(cut) = draft.and_then(|d| d.marks.cut()) {
             format!("Cut started at {}   ·   {} selected", clock(cut.start()), precise(cut.length()))
-        } else if r.imported && !r.synced {
+        } else if r.imported && !r.synced() {
             "Imported recording   ·   No log".into()
         } else {
             let tags = moments.iter().filter(|m| m.kind == "tag").count();

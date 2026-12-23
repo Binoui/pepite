@@ -2,28 +2,22 @@
 
 ## Try a sample recording
 
-Install `uv`, `ffmpeg` with the `libx264` encoder, and `ffprobe`. Run these commands
-from the repository root in a Linux shell. The sample uses temporary folders and
-a separate port so you can leave your usual recorder running.
+Install `uv`, Rust via `rustup`, `ffmpeg` with the `libx264` encoder, and `ffprobe` (see the
+[build dependencies](README.md#build-from-source)). Build `pepite-desktop`, then run:
 
 ```sh
-demo=$(mktemp -d) &&
-uv run --locked python tests/demo_root.py "$demo" &&
-PEPITE_DIR="$demo/sessions" PEPITE_INBOX="$demo/inbox" PEPITE_WOW="$demo/wow" \
-  PEPITE_PORT=18765 PEPITE_T3_PROJECT="" uv run --locked pepite serve
+(cd native && cargo build --release --locked)
+PATH="$PWD/native/target/release:$PATH" uv run --locked pepite desktop --sample
 ```
 
-Once the server starts, open the [sample Library](http://127.0.0.1:18765/).
-If the port is busy, change it in both the command and the URL.
+The sample uses temporary folders and a separate port so you can leave your usual recorder running.
 
-1. Open the WoW session at 20:00 on November 20. The sample includes a short
-   clip of the double kill, so the moment already says **Already a clip**.
-2. Click **Clip** beside the double kill at 29 seconds. Press **P** to preview it.
-3. Choose **Export clip**. Check the MP4 and the matching JSON file in the
-   temporary inbox printed by the command.
+1. Press **Ctrl+2** to open the synthetic WoW recording in **Clip**.
+2. Click **Clip** beside the double kill. Press **P** to preview it.
+3. Press **Ctrl+Enter** to export. Check the MP4 and matching JSON files in
+   `~/Videos/pepite/sample` (or `$PEPITE_INBOX/sample`).
 
-Press **Ctrl+C** in the terminal to stop the sample server. Copy any exports
-you want to keep before the system clears its temporary folder.
+Closing the window removes the temporary recording and log.
 
 ## Report a bug
 

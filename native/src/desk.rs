@@ -11,6 +11,132 @@ pub struct Part {
     pub index: usize,
 }
 
+impl Part {
+    pub fn new(name: String, index: usize) -> Self {
+        Self { name, index }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct SyncInfo {
+    pub anchor: String,
+    pub video_t: f64,
+    pub revision: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FindAction {
+    #[default]
+    Any,
+    Kill,
+    Double,
+    Triple,
+    Interrupt,
+    Death,
+    Flag,
+    Cast,
+}
+
+impl FindAction {
+    pub const ALL: [Self; 8] = [
+        Self::Any,
+        Self::Kill,
+        Self::Double,
+        Self::Triple,
+        Self::Interrupt,
+        Self::Death,
+        Self::Flag,
+        Self::Cast,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any play",
+            Self::Kill => "Kill",
+            Self::Double => "Double kill",
+            Self::Triple => "Triple kill",
+            Self::Interrupt => "Interrupt",
+            Self::Death => "Death",
+            Self::Flag => "Flag carry",
+            Self::Cast => "Spell / item",
+        }
+    }
+
+    pub fn allows_opponent(self) -> bool {
+        !matches!(self, Self::Death | Self::Flag)
+    }
+
+    pub fn allows_spell(self) -> bool {
+        !matches!(self, Self::Death | Self::Kill | Self::Double | Self::Triple)
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Flag => "Try an item you used while carrying the flag, like Skull.",
+            Self::Interrupt => "Try the spell you stopped, like Holy Light.",
+            _ => "Fill in any details you remember from WoW logs and synced imports.",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FindQuery {
+    pub action: FindAction,
+    pub zone: String,
+    pub opponent: String,
+    pub spell: String,
+    pub boss: String,
+    pub date: String,
+    pub offset: usize,
+}
+
+impl FindQuery {
+    pub fn body(&self) -> serde_json::Value {
+        serde_json::json!({
+            "game": "wow",
+            "action": self.action,
+            "zone": self.zone.trim(),
+            "opponent": if self.action.allows_opponent() { self.opponent.trim() } else { "" },
+            "spell": if self.action.allows_spell() { self.spell.trim() } else { "" },
+            "boss": self.boss.trim(),
+            "date": self.date.trim(),
+            "offset": self.offset,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Play {
+    pub name: String,
+    pub part: usize,
+    pub revision: Option<String>,
+    pub t: f64,
+    pub start: f64,
+    pub end: f64,
+    #[serde(default)]
+    pub zone: String,
+    #[serde(default)]
+    pub boss: String,
+    pub reason: String,
+}
+
+impl Play {
+    pub fn source(&self) -> Part {
+        Part::new(self.name.clone(), self.part)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct FindPage {
+    pub results: Vec<Play>,
+    pub more: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -38,17 +164,26 @@ impl Selection {
 pub struct Recording {
     pub part: Part,
     pub title: String,
+    pub game_id: String,
     pub game: String,
     pub place: Option<String>,
     pub duration: f64,
     pub live: bool,
     pub imported: bool,
-    pub synced: bool,
+    pub sync: Option<SyncInfo>,
     pub kept: bool,
     pub first: usize,
 }
 
 impl Recording {
+    pub fn synced(&self) -> bool {
+        self.sync.is_some()
+    }
+
+    pub fn sync_revision(&self) -> Option<&str> {
+        self.sync.as_ref().map(|s| s.revision.as_str())
+    }
+
     pub fn can_keep(&self) -> bool {
         !self.kept && !self.part.name.ends_with(".mp4")
     }
@@ -71,6 +206,30 @@ pub struct Library {
     pub projects: Vec<Project>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+pub struct HistoryEntry {
+    pub time: String,
+    pub action: String,
+    pub version: String,
+    #[serde(default)]
+    pub brief: String,
+    #[serde(default)]
+    pub title: String,
+    pub target: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PreparedPrompt {
+    pub id: String,
+    pub rev: u64,
+    pub version: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub target: String,
+    pub thread: Option<String>,
+    pub token: String,
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Project {
     pub id: String,
@@ -82,6 +241,8 @@ pub struct Project {
     pub clips: Vec<String>,
     pub sequence: Option<Vec<Segment>>,
     pub versions: Vec<String>,
+    #[serde(default)]
+    pub history: Vec<HistoryEntry>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -148,6 +309,21 @@ impl Clip {
 pub struct GameTimeline {
     pub moments: Vec<Moment>,
     pub activity: Vec<Activity>,
+    pub zones: Vec<ZoneSpan>,
+}
+
+impl GameTimeline {
+    pub fn zone_at(&self, t: f64) -> Option<&str> {
+        self.zones.iter().find(|z| t >= z.a && t <= z.b).map(|z| z.label.as_str())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct ZoneSpan {
+    pub a: f64,
+    pub b: f64,
+    #[serde(default)]
+    pub label: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -173,6 +349,10 @@ enum Lane {
         #[serde(default)]
         down: Vec<f64>,
     },
+    Where {
+        #[serde(default)]
+        spans: Vec<ZoneSpan>,
+    },
     #[serde(other)]
     Other,
 }
@@ -182,8 +362,22 @@ impl From<TimelineResponse> for GameTimeline {
         let TimelineResponse { mut moments, tags, lanes } = response;
         moments.extend(tags.into_iter().map(|t| Moment { t, kind: "tag".into(), text: "Your tag".into() }));
         moments.sort_by(|a, b| a.t.total_cmp(&b.t));
-        let activity = lanes.into_iter().find_map(Lane::activity).unwrap_or_default();
-        Self { moments, activity }
+        let mut activity = Vec::new();
+        let mut zones = Vec::new();
+        for lane in lanes {
+            match lane {
+                Lane::Action { .. } => {
+                    if let Some(samples) = lane.activity() {
+                        activity = samples;
+                    }
+                }
+                Lane::Where { spans } => {
+                    zones = spans.into_iter().filter(|s| !s.label.is_empty() && s.b > s.a).collect();
+                }
+                Lane::Other => {}
+            }
+        }
+        Self { moments, activity, zones }
     }
 }
 
@@ -265,12 +459,14 @@ impl Desk {
             kept: bool,
             #[serde(default)]
             imported: bool,
-            sync: Option<serde::de::IgnoredAny>,
+            sync: Option<SyncInfo>,
             game: Game,
             parts: Vec<Row>,
         }
         #[derive(Deserialize)]
         struct Game {
+            #[serde(default)]
+            id: String,
             title: String,
         }
         #[derive(Deserialize)]
@@ -307,12 +503,13 @@ impl Desk {
                 recordings.push(Recording {
                     part: Part { name: name.clone(), index: row.part },
                     title: title.clone(),
+                    game_id: session.game.id.clone(),
                     game: session.game.title.clone(),
                     place: row.summary.places.into_iter().next().map(|p| p.name),
                     duration: row.duration,
                     live: row.live,
                     imported: session.imported,
-                    synced: session.sync.is_some(),
+                    sync: session.sync.clone(),
                     kept: session.kept,
                     first: row.first,
                 });
@@ -400,13 +597,39 @@ impl Desk {
         format!("{}/clip/{}", self.origin, clip.file)
     }
 
-    pub fn project_url(&self, project: &Project) -> String {
-        format!("{}/#studio={}", self.origin, project.id)
-    }
-
     pub fn keep(&self, selection: &Selection) -> Result<()> {
         self.post::<serde::de::IgnoredAny>("/api/keep", selection.body())?;
         Ok(())
+    }
+
+    pub fn unkeep(&self, name: &str) -> Result<()> {
+        ensure!(session_name(name), "Invalid session name");
+        self.post::<serde::de::IgnoredAny>("/api/unkeep", serde_json::json!({"name": name}))?;
+        Ok(())
+    }
+
+    pub fn remove_import(&self, name: &str) -> Result<()> {
+        ensure!(session_name(name), "Invalid import name");
+        self.post::<serde::de::IgnoredAny>("/api/remove-import", serde_json::json!({"name": name}))?;
+        Ok(())
+    }
+
+    pub fn tag_live(&self) -> Result<usize> {
+        #[derive(Deserialize)]
+        struct Tagged {
+            count: usize,
+        }
+        let Tagged { count } = self.post("/api/tag", serde_json::json!({}))?;
+        Ok(count)
+    }
+
+    pub fn split_live(&self) -> Result<usize> {
+        #[derive(Deserialize)]
+        struct Split {
+            part: usize,
+        }
+        let Split { part } = self.post("/api/split", serde_json::json!({}))?;
+        Ok(part)
     }
 
     pub fn durations(&self, files: &[String]) -> Result<std::collections::HashMap<String, f64>> {
@@ -449,10 +672,11 @@ impl Desk {
         &self,
         project: Option<&Project>,
         title: &str,
+        format: &str,
         brief: &str,
         cuts: &[Segment],
     ) -> Result<Project> {
-        let mut data = serde_json::json!({"title":title,"brief":brief,"sequence":cuts});
+        let mut data = serde_json::json!({"title":title,"format":format,"brief":brief,"sequence":cuts});
         if let Some(p) = project {
             data["id"] = p.id.clone().into();
             data["rev"] = p.rev.into();
@@ -460,14 +684,21 @@ impl Desk {
         self.post("/api/montage", data)
     }
 
-    pub fn prompt(&self, project: &Project) -> Result<String> {
-        #[derive(Deserialize)]
-        struct Review {
-            prompt: String,
-        }
-        let review: Review =
-            self.post("/api/prompt", serde_json::json!({"id":project.id,"rev":project.rev}))?;
-        Ok(review.prompt)
+    pub fn prompt(&self, project: &Project) -> Result<PreparedPrompt> {
+        self.post("/api/prompt", serde_json::json!({"id":project.id,"rev":project.rev}))
+    }
+
+    pub fn handoff(&self, prepared: &PreparedPrompt, action: &str) -> Result<HistoryEntry> {
+        self.post(
+            "/api/handoff",
+            serde_json::json!({
+                "id": prepared.id,
+                "rev": prepared.rev,
+                "version": prepared.version,
+                "token": prepared.token,
+                "action": action,
+            }),
+        )
     }
 
     pub fn render(&self, project: &Project) -> Result<String> {
@@ -509,6 +740,12 @@ impl Desk {
         self.post::<serde::de::IgnoredAny>("/api/show-in-folder", serde_json::json!({"file": file}))?;
         Ok(())
     }
+
+    pub fn find(&self, query: &FindQuery) -> Result<FindPage> {
+        let mut page: FindPage = self.post("/api/find", query.body())?;
+        page.results.retain(|play| session_name(&play.name) && play.start >= 0. && play.end >= play.start);
+        Ok(page)
+    }
 }
 
 fn session_name(name: &str) -> bool {
@@ -540,7 +777,7 @@ mod tests {
     fn timeline_keeps_part_seconds_and_orders_tags_with_moments() {
         let game: GameTimeline = serde_json::from_value(serde_json::json!({
             "lanes": [
-                {"id": "where", "spans": [{"a": 0, "b": 3}]},
+                {"id": "where", "spans": [{"a": 0, "b": 3, "label": "Warsong Gulch"}]},
                 {"id": "action", "up": [0, 12.5], "down": [0, 3, 7]}
             ],
             "moments": [
@@ -550,6 +787,8 @@ mod tests {
             "tags": [2, 0.5]
         }))
         .unwrap();
+        assert_eq!(game.zone_at(1.5), Some("Warsong Gulch"));
+        assert_eq!(game.zone_at(4.), None);
         assert_eq!(
             game.activity,
             [
@@ -643,5 +882,34 @@ mod tests {
         assert_eq!(event.lead_in(), 15.);
         event.t = 9.;
         assert_eq!(event.marks(10.), Marks::between(0., 10.));
+    }
+
+    #[test]
+    fn find_query_omits_disallowed_filters_and_trims_text() {
+        let mut query = FindQuery {
+            action: FindAction::Flag,
+            zone: " WSG ".into(),
+            opponent: "Severinos".into(),
+            spell: " Skull ".into(),
+            boss: "  ".into(),
+            date: " 2026-12-21 ".into(),
+            offset: 25,
+        };
+        assert_eq!(
+            query.body(),
+            serde_json::json!({
+                "game": "wow",
+                "action": "flag",
+                "zone": "WSG",
+                "opponent": "",
+                "spell": "Skull",
+                "boss": "",
+                "date": "2026-12-21",
+                "offset": 25,
+            })
+        );
+        query.action = FindAction::Double;
+        assert_eq!(query.body()["opponent"], "Severinos");
+        assert_eq!(query.body()["spell"], "");
     }
 }

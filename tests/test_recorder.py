@@ -304,11 +304,6 @@ def test_unknown_command_prints_usage(desk):
     assert r.returncode == 1 and r.stderr.startswith("usage: pepite <command>")
 
 
-def test_settings_from_before_the_rename_still_count():
-    assert Config.from_env({"CLIPDESK_DIR": "/old"}).sessions == Path("/old")
-    assert Config.from_env({"CLIPDESK_DIR": "/old", "PEPITE_DIR": "/new"}).sessions == Path("/new")
-
-
 def test_default_sessions_follow_home_unless_the_old_folder_exists(tmp_path, monkeypatch):
     legacy = Path("/mnt/storage/wow-sessions")
     monkeypatch.setattr(Path, "is_dir", lambda path: False)
@@ -318,7 +313,7 @@ def test_default_sessions_follow_home_unless_the_old_folder_exists(tmp_path, mon
 
     monkeypatch.setattr(Path, "is_dir", lambda path: path == legacy)
     assert Config.from_env(env).sessions == legacy
-    assert Config.from_env({**env, "CLIPDESK_DIR": "/old"}).sessions == Path("/old")
+    assert Config.from_env({**env, "PEPITE_DIR": "/custom"}).sessions == Path("/custom")
 
 
 def test_finalize_drops_an_old_unfinished_keep_but_not_one_being_built(tmp_path):

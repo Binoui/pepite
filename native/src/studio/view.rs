@@ -277,22 +277,52 @@ impl Studio {
                         .child(button(cx, "Out  O", Out, true).flex_1().bg(rgb(PANEL))),
                 ),
             Inspector::Brief => match &e.prompt {
-                Some(prompt) => div()
-                    .child(
-                        row()
-                            .gap_2()
-                            .child(button(cx, "Edit brief", Inspect(Inspector::Brief), true))
-                            .child(button(cx, "Copy prompt", CopyPrompt, true)),
-                    )
-                    .child(div().my_2().child(label("Preview only · Nothing sent")))
-                    .child(div().text_size(px(12.)).child(prompt.clone())),
+                Some(prepared) => {
+                    let has_t3 = !prepared.target.is_empty();
+                    let send_label = if prepared.thread.is_some() { "Send revision" } else { "Send to T3" };
+                    let info = if has_t3 {
+                        format!("T3 project: {} · Target: {}", prepared.target, prepared.version)
+                    } else {
+                        "Set PEPITE_T3_PROJECT to send directly to T3.".into()
+                    };
+                    div()
+                        .child(
+                            row()
+                                .gap_1p5()
+                                .flex_wrap()
+                                .child(button(cx, "Edit brief", Inspect(Inspector::Brief), true))
+                                .child(button(cx, "Copy prompt", CopyPrompt, !self.busy()))
+                                .when(has_t3, |d| {
+                                    d.child(
+                                        button(cx, send_label, SendT3, !e.handed_off && !self.busy())
+                                            .bg(rgb(GOLD))
+                                            .text_color(rgb(BG)),
+                                    )
+                                }),
+                        )
+                        .child(div().my_2().child(label(info)))
+                        .child(div().text_size(px(12.)).child(prepared.prompt.clone()))
+                }
                 None => div()
-                    .child(label("Editing instructions"))
+                    .child(label("Format"))
+                    .child(row().my_1().gap_1().children(
+                        [("Montage", "montage"), ("Highlight", "highlight"), ("Short", "short")].map(
+                            |(title, key)| {
+                                let active = e.format == key;
+                                button(cx, title, SetFormat(key), !self.busy())
+                                    .flex_1()
+                                    .h(px(26.))
+                                    .when(!active, |d| d.bg(rgb(BG)).text_color(rgb(MUTED)))
+                                    .when(active, |d| d.bg(rgb(0x363942)).text_color(rgb(LIGHT)))
+                            },
+                        ),
+                    ))
+                    .child(label("Editing instructions").mt_2())
                     .child(
                         div()
                             .my_2()
                             .bg(rgb(BG))
-                            .min_h(px(if compact { 56. } else { 136. }))
+                            .min_h(px(if compact { 56. } else { 120. }))
                             .rounded_md()
                             .border_1()
                             .border_color(rgb(GOLD))
@@ -317,8 +347,12 @@ impl Studio {
             },
             Inspector::Versions => {
                 let versions = e.project.as_ref().map_or(&[][..], |p| p.versions.as_slice());
-                div().when(versions.is_empty(), |d| d.child(label("Export an MP4 to see it here."))).children(
-                    versions.iter().enumerate().map(|(i, file)| {
+                let history = e.project.as_ref().map_or(&[][..], |p| p.history.as_slice());
+                let mut view = div()
+                    .when(versions.is_empty(), |d| {
+                        d.child(label("Export an MP4 or send to T3 to see renders here."))
+                    })
+                    .children(versions.iter().enumerate().map(|(i, file)| {
                         div().id(("version", i)).mb_3().child(div().truncate().child(file.clone())).child(
                             row()
                                 .mt_1()
@@ -326,8 +360,40 @@ impl Studio {
                                 .child(button(cx, "Open", OpenVersion(i), true))
                                 .child(button(cx, "Copy path", CopyPath(i), true)),
                         )
-                    }),
-                )
+                    }));
+                if !history.is_empty() {
+                    view = view
+                        .child(
+                            div()
+                                .mt_3()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(rgb(LINE))
+                                .mb_2()
+                                .child(label("Handoff history")),
+                        )
+                        .children(history.iter().enumerate().map(|(i, h)| {
+                            let summary = if h.brief.trim().is_empty() { &h.title } else { h.brief.trim() };
+                            let heading = match &h.target {
+                                Some(target) if !target.is_empty() => {
+                                    format!("{} ({target}) · {}", h.action, h.time)
+                                }
+                                _ => format!("{} · {}", h.action, h.time),
+                            };
+                            div()
+                                .id(("history", i))
+                                .mb_2()
+                                .p_2()
+                                .rounded_md()
+                                .bg(rgb(BG))
+                                .child(
+                                    div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).child(heading),
+                                )
+                                .child(label(h.version.clone()).truncate())
+                                .when(!summary.is_empty(), |d| d.child(label(summary.to_owned()).truncate()))
+                        }));
+                }
+                view
             }
         };
         div()

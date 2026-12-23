@@ -1,7 +1,7 @@
-"""Pépite over HTTP, on 127.0.0.1 only: the page, its API, and the footage it plays.
+"""Pépite's local HTTP API and media server on 127.0.0.1 for the desktop app.
 
 Every route is a line in ROUTES. Names in URLs are checked by the route's pattern, never unquoted, so a
-request can only reach session files, thumbnails, clips and the page's own files.
+request can only reach session files, thumbnails, clips and renders.
 """
 
 import errno
@@ -21,9 +21,8 @@ from .imports import IMPORT, SyncConflict
 from .store import NAME, NotFound
 from .studio import ConflictError
 
-WEB = Path(__file__).resolve().parent / "web"
-TYPES = {".m3u8": "application/vnd.apple.mpegurl", ".m4s": "video/iso.segment", ".mp4": "video/mp4",
-         ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8", ".jpg": "image/jpeg"}
+TYPES = {".m3u8": "application/vnd.apple.mpegurl", ".m4s": "video/iso.segment",
+         ".mp4": "video/mp4", ".jpg": "image/jpeg"}
 DAY = "max-age=86400"
 MAX_BODY = 65536
 MAX_LOG = 64 << 20
@@ -54,14 +53,6 @@ def _check_local(h: "Handler", expected: str) -> tuple[int, str] | None:
     if ctype != expected:
         return 415, f"content-type must be {expected}"
     return None
-
-
-def page(h, q):
-    h.send_file(WEB / "index.html")
-
-
-def asset(h, q, file):
-    h.send_file(WEB / file, DAY if file == "hls.min.js" else "no-store")
 
 
 def state(h, q):
@@ -283,8 +274,6 @@ def handoff(h, req):
 
 
 ROUTES = [(method, re.compile(f"^{pattern}$"), handler) for method, pattern, handler in [
-    ("GET", r"/", page),
-    ("GET", r"/([\w.-]+\.(?:js|css))", asset),
     ("GET", r"/api/state", state),
     ("GET", r"/api/games", games),
     ("GET", r"/api/part", part),
@@ -428,8 +417,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(max(0, end - start + 1)))
             self.send_header("X-Frame-Options", "DENY")
-            if cache or p.suffix == ".html":
-                self.send_header("Cache-Control", cache or "no-store")
+            if cache:
+                self.send_header("Cache-Control", cache)
             self.end_headers()
             f.seek(start)
             left = end - start + 1

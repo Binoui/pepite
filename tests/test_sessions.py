@@ -208,14 +208,10 @@ def test_only_session_files_are_served(desk):
     assert d.is_dir()
 
 
-def test_the_page_and_player_are_served(desk):
-    page = desk.get("/")
-    assert page.status == 200 and page.headers["Content-Type"].startswith("text/html") and b"<video" in page.body
-    assert desk.get("/hls.min.js").status == 200
-    assert desk.get("/main.js").headers["Content-Type"] == "text/javascript"
-    assert desk.get("/style.css").headers["Content-Type"] == "text/css"
-    assert b"/workspace.css" in page.body and desk.get("/workspace.css").headers["Content-Type"] == "text/css"
-    assert desk.get("/server.py").status == 404
+def test_web_assets_are_not_served(desk):
+    for path in ("/", "/main.js", "/hls.min.js", "/style.css", "/server.py"):
+        assert desk.get(path).status == 404, path
+    assert desk.get("/api/state").status == 200
 
 
 def live_session(desk, age=20.0, pieces=3):
@@ -279,9 +275,9 @@ def test_disk_room_before_each_session_is_deleted(desk):
     assert room == {old.name: 250_000 - used, new.name: 250_000 - used + folder_size(old)}
 
 
-def test_desktop_shortcut_opens_quick_clipper(desk, fakes, tmp_path, monkeypatch):
+def test_desktop_shortcut_opens_desktop_app(desk, fakes, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    fakes("xdg-open", '#!/bin/sh\necho "$@"\n')
+    fakes("pepite-desktop", '#!/bin/sh\necho "launched:$PEPITE_PORT"\n')
     desk.start()
     opened = desk.run([sys.executable, "-m", "pepite", "open"])
-    assert opened.strip() == f"http://127.0.0.1:{desk.port}/#quick"
+    assert opened.strip() == f"launched:{desk.port}"
