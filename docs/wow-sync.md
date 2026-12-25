@@ -14,18 +14,47 @@ pauses or edits. Trim by hand where the markers drift.
   exported [gameplay companions](clip-format/README.md) can contain names.
 - If the log changes between choosing it and clicking **Match**, select it
   again. For a log still being written, choose a copy made after the fight.
+- For a log over 64 MiB, make a smaller copy with the relevant
+  `COMBAT_LOG_VERSION` header and the complete lines covering the recording.
+  Leave the timestamps intact.
 - If Pépite cannot read the saved match, choose **Sync WoW log** to pair
   again. You can still mark a manual cut with **I** and **O**. **Detach**
   removes a working match without changing existing exports.
 
 ## What has been tested
 
-The [Forever 1.60.1 observations](wow-addon.md#evidence-from-forever-1601)
-cover logs and addon data from one installation. Frame accuracy on a real
-client recording still needs verification. Both examples below use invented
-names and identifiers with combat log version **22**, advanced logging
-enabled, build field **1.60.1** and project ID **18**. No other client build
-or log version has a timing result here.
+The [WoW Forever 1.60.1](wow-addon.md#evidence-from-forever-1601) recordings
+and synthetic examples below use combat log version **22**, advanced logging
+enabled and project ID **18**. The results apply to these recordings and
+this log format.
+
+### Recorded footage
+
+The local check on `23f6621` compared the first decoded frame showing each
+cue with its marker and the event timestamps in the inbox and gameplay JSON
+files. All measured errors were below **150 ms**.
+
+| Test | Visible cue | Largest absolute error |
+|---|---|---|
+| 82-second, 60 fps MP4 reopened in the desktop app | Target health fell to 1 after a killing blow | 17 ms at the late marker |
+| Exact and Fast exports of that MP4 | Same cue at the first and last kills | 18.6 ms across both JSON files |
+| Anonymized replay with the same 4,927 frame timestamps | Same health digits, audio removed | 33.1 ms across both JSON files |
+| 2 h 25 min recorder session with a temporary split at 70 min | Player health changed to DEAD twice in each part | 71.4 ms across eight exports |
+
+For the import, the first cue appeared at 15.994 s. The native test matched
+only that kill at 16.011 s. After restart, **Mark this play** placed the
+last kill at 76.211 s, compared with 76.194 s in the video. Fast copy
+included 0.464 s before the requested cut in the original MP4.
+
+The recorder check used the Rust core with the original playlist, segment
+timestamps and matching log mounted read-only. Only the test copy had a
+split. The four events spanned about 55 minutes. These measurements include
+the time the game takes to display a health change. The recordings and logs
+remain private.
+
+### Automated examples
+
+Both fixtures use invented names and identifiers.
 
 | Synthetic log | Match | Expected later events in the recording |
 |---|---|---|
