@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "packaging" / "arch"))
-from smoke import xvfb  # noqa: E402
+from smoke import check_clip, running, xvfb  # noqa: E402
 
 BINARY = os.environ.get("PEPITE_DESKTOP")
 
@@ -151,11 +151,11 @@ def wait_for_frame(frame, previous=None):
 
 
 @contextmanager
-def clipper(desk: DeskEnv, tmp_path: Path, *, video=True):
+def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False):
     assert BINARY, "set PEPITE_DESKTOP to the pepite-desktop binary"
     with xvfb() as display:
         runtime = tmp_path / "runtime"
-        runtime.mkdir(mode=0o700)
+        runtime.mkdir(mode=0o700, exist_ok=True)
         env = dict(
             desk.env(),
             DISPLAY=display,
@@ -167,8 +167,19 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True):
         )
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
-        app = subprocess.Popen([str(Path(BINARY).resolve())], env=env)
-        try:
+        command = [str(Path(BINARY).resolve())]
+        if picker:
+            # Start the portal on the test display with its own preferences and session bus.
+            config = tmp_path / ".config/xdg-desktop-portal"
+            config.mkdir(parents=True, exist_ok=True)
+            (config / "portals.conf").write_text("[preferred]\ndefault=gtk\n")
+            for key in list(env):
+                if key.startswith(("DBUS_", "XDG_")) and key not in ("XDG_RUNTIME_DIR", "XDG_SESSION_TYPE"):
+                    del env[key]
+            env.update(GDK_BACKEND="x11", GSETTINGS_BACKEND="memory", LANG="C.UTF-8", LC_ALL="C.UTF-8",
+                       NO_AT_BRIDGE="1", TMPDIR=str(tmp_path))
+            command = ["dbus-run-session", "--", *command]
+        with running(*command, env=env):
             def keys(*strokes):
                 subprocess.run(["xdotool", "key", "--delay", "100", *strokes], env=env, check=True)
 
@@ -209,14 +220,32 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True):
                 title = subprocess.check_output(["xdotool", "getwindowname", window], env=env, timeout=5)
                 return title.strip().endswith(tab.encode())
 
+            def choose(path):
+                dialog = subprocess.check_output(
+                    ["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Open File$"],
+                    env=env, timeout=20,
+                ).splitlines()[0].decode()
+                subprocess.run(["xdotool", "windowfocus", dialog], env=env, check=True)
+                # GTK loads the initial folder and updates filename completion asynchronously.
+                time.sleep(0.35)
+                keys("ctrl+l")
+                subprocess.run(["xdotool", "type", "--delay", "8", str(path)], env=env, check=True)
+                time.sleep(0.4)
+                keys("Return")
+                wait_until(lambda: subprocess.run(
+                    ["xdotool", "search", "--onlyvisible", "--name", "^Open File$"],
+                    env=env, stdout=subprocess.DEVNULL,
+                ).returncode == 1)
+                subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
+
             if video:
                 keys("ctrl+2")
                 wait_until(lambda: showing("Clip"))
                 wait_for_frame(frame)
-            yield keys, frame if video else pixel, mouse, showing
-        finally:
-            app.terminate()
-            app.wait(timeout=5)
+            if picker:
+                yield keys, choose, frame, showing
+            else:
+                yield keys, frame if video else pixel, mouse, showing
 
 
 def saved_plays(desk: DeskEnv):
@@ -570,6 +599,41 @@ class NativeWindowTests(unittest.TestCase):
 
     def test_clip_from_import_paired_fast(self):
         self._run_import_after_restart(paired=True, mode="fast")
+
+    @unittest.skipUnless(shutil.which("dbus-run-session") and
+                         Path("/usr/share/xdg-desktop-portal/portals/gtk.portal").exists(),
+                         "the native file picker needs dbus-run-session and xdg-desktop-portal-gtk")
+    def test_import_and_relink_through_native_picker(self):
+        source = self.tmp_path / "Raid night.mp4"
+        shutil.copyfile(self.media / "old.mp4", source)
+        mkv = self.tmp_path / "Arena.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", source, "-c", "copy", mkv], check=True)
+        imports = self.desk.inbox / ".imports"
+        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, showing):
+            keys("ctrl+i")
+            choose(source)
+            wait_until(lambda: showing("Clip"))
+            wait_for_frame(frame)
+            [copy] = imports.glob("*/video.mp4")
+            self.assertEqual(copy.read_bytes(), source.read_bytes())
+            keys("ctrl+i")
+            choose(mkv)
+            wait_until(lambda: len(list(imports.glob("*/video.mp4"))) == 2)
+
+        moved = copy.rename(self.tmp_path / "Moved.mp4")
+        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, showing):
+            keys("ctrl+f", "r", "a", "i", "d", "Return", "Return")
+            choose(moved)
+            wait_until(lambda: showing("Clip"))
+            wait_for_frame(frame)
+            self.assertEqual(copy.read_bytes(), source.read_bytes())
+            self.assertEqual(len(list(imports.iterdir())), 2)
+            keys("Right", "Right", "i", "l", "o", "ctrl+Return")
+            wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertEqual(meta["session"], copy.parent.name + ".mp4")
+        check_clip(self.desk.inbox, meta, 2, 12)
 
     def test_native_montage(self):
         blue, green, red = saved_plays(self.desk)

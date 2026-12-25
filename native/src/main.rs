@@ -311,7 +311,9 @@ impl Clipper {
         }
         let recordings = &self.library.recordings;
         if let Some(review) = &mut self.current {
-            if let Some(row) = recordings.iter().find(|row| row.part == review.recording.part) {
+            if let Some(row) =
+                recordings.iter().find(|row| row.part == review.recording.part && row.missing.is_none())
+            {
                 let live = review.recording.live;
                 review.recording = row.clone();
                 if live || self.tab == Tab::Clip {
@@ -378,6 +380,10 @@ impl Clipper {
         cx: &mut Context<Self>,
     ) {
         let recording = self.library.recordings[index].clone();
+        if recording.missing.is_some() {
+            self.relink_recording(recording.part, cx);
+            return;
+        }
         if recording.duration <= 0. {
             return;
         }
@@ -661,7 +667,7 @@ impl Clipper {
     }
 
     pub(crate) fn remove_import(&mut self, name: String, cx: &mut Context<Self>) {
-        if self.keeping.is_some() || self.notice.saving() {
+        if self.keeping.is_some() || self.notice.saving() || self.ingest.busy() {
             return;
         }
         if self.current.as_ref().is_some_and(|r| r.recording.part.name() == name) {

@@ -1,6 +1,6 @@
 use crate::{
     Clipper, Command, Notice, Tab,
-    desk::{Desk, Part},
+    desk::{Desk, MissingMedia, Part},
     ui::{self, GOLD, HOVER, LINE, PANEL, row},
 };
 use gpui::{prelude::*, *};
@@ -25,22 +25,35 @@ pub(super) enum Ingest {
     #[default]
     Idle,
     Working(&'static str),
+    ConfirmVideo {
+        path: PathBuf,
+        target: Option<Part>,
+        message: String,
+    },
     Awaiting(CombatLog),
     Failed(String),
 }
 
 impl Ingest {
     pub(super) fn busy(&self) -> bool {
-        matches!(self, Self::Working(_))
+        matches!(self, Self::Working(_) | Self::ConfirmVideo { .. })
     }
 
     pub(super) fn dismiss(&mut self, tab: Tab) -> bool {
-        if matches!(self, Self::Failed(_)) || tab == Tab::Clip && matches!(self, Self::Awaiting(_)) {
+        if matches!(self, Self::Failed(_) | Self::ConfirmVideo { .. })
+            || tab == Tab::Clip && matches!(self, Self::Awaiting(_))
+        {
             *self = Self::Idle;
             return true;
         }
         false
     }
+}
+
+enum Picker {
+    Import,
+    Relink(Part),
+    Log(Part),
 }
 
 enum Uploaded {
@@ -51,7 +64,13 @@ enum Uploaded {
 
 impl Clipper {
     pub(super) fn import_recording(&mut self, cx: &mut Context<Self>) {
-        self.pick_file(None, cx);
+        self.pick_file(Picker::Import, cx);
+    }
+
+    pub(super) fn relink_recording(&mut self, part: Part, cx: &mut Context<Self>) {
+        if self.keeping.is_none() {
+            self.pick_file(Picker::Relink(part), cx);
+        }
     }
 
     pub(super) fn sync_log(&mut self, cx: &mut Context<Self>) {
@@ -62,15 +81,18 @@ impl Clipper {
         review.cancel_probe();
         review.player.send(Command::Pause);
         let part = review.recording.part.clone();
-        self.pick_file(Some(part), cx);
+        self.pick_file(Picker::Log(part), cx);
     }
 
-    fn pick_file(&mut self, log_for: Option<Part>, cx: &mut Context<Self>) {
+    fn pick_file(&mut self, purpose: Picker, cx: &mut Context<Self>) {
         if self.ingest.busy() {
             return;
         }
-        let prompt =
-            if log_for.is_some() { "Choose a WoW combat log (.txt)" } else { "Choose an MP4 or MKV" };
+        let prompt = match &purpose {
+            Picker::Log(_) => "Choose a WoW combat log (.txt)",
+            Picker::Relink(_) => "Choose the original recording or its local MP4",
+            Picker::Import => "Choose an MP4 or MKV",
+        };
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -93,13 +115,14 @@ impl Clipper {
                 .map(|paths| paths.and_then(|mut paths| paths.pop()));
             let _ = this.update(cx, |app, cx| {
                 app.ingest = Ingest::Idle;
-                match (selected, log_for) {
-                    (Ok(Some(path)), Some(part)) => app.upload(
+                match (selected, purpose) {
+                    (Ok(Some(path)), Picker::Log(part)) => app.upload(
                         "Reading combat log…",
                         move |desk| desk.preview_log(part, &path).map(Uploaded::Log),
                         cx,
                     ),
-                    (Ok(Some(path)), None) => app.drop_recording(path, cx),
+                    (Ok(Some(path)), Picker::Import) => app.choose_video(path, None, cx),
+                    (Ok(Some(path)), Picker::Relink(part)) => app.choose_video(path, Some(part), cx),
                     (Ok(None), _) => {}
                     (Err(e), _) => app.ingest = Ingest::Failed(e.to_string()),
                 }
@@ -109,14 +132,45 @@ impl Clipper {
         .detach();
     }
 
-    pub(super) fn drop_recording(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.ingest.busy() {
-            self.upload(
-                "Importing a local copy…",
-                move |desk| desk.import_video(&path).map(Uploaded::Video),
-                cx,
-            );
+    pub(super) fn choose_video(&mut self, path: PathBuf, target: Option<Part>, cx: &mut Context<Self>) {
+        if self.ingest.busy() {
+            return;
         }
+        let mut warnings = Vec::new();
+        if let Some(part) = &target
+            && let Some(r) = self.library.recordings.iter().find(|r| &r.part == part)
+            && r.missing == Some(MissingMedia::Legacy)
+        {
+            warnings.push(format!(
+                "Pépite can’t verify this older import. To keep the saved timing, choose the same recording as “{}”.",
+                r.title
+            ));
+        }
+        if self.desk.in_recorder_session(&path) {
+            warnings.push("Recorder rotation can delete files here. Keep a backup of the original outside the recording folder.".into());
+        }
+        if warnings.is_empty() {
+            self.copy_video(path, target, cx);
+        } else {
+            self.ingest = Ingest::ConfirmVideo { path, target, message: warnings.join(" ") };
+            cx.notify();
+        }
+    }
+
+    fn copy_video(&mut self, path: PathBuf, target: Option<Part>, cx: &mut Context<Self>) {
+        let status =
+            if target.is_some() { "Restoring the local copy…" } else { "Importing a local copy…" };
+        self.upload(
+            status,
+            move |desk| {
+                match target {
+                    Some(part) => desk.relink_import(part, &path),
+                    None => desk.import_video(&path),
+                }
+                .map(Uploaded::Video)
+            },
+            cx,
+        );
     }
 
     fn upload(
@@ -243,6 +297,25 @@ impl Clipper {
         Some(match &self.ingest {
             Ingest::Idle => return None,
             Ingest::Working(status) => panel.child(*status),
+            Ingest::ConfirmVideo { path, target, message } => panel
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .child(message.clone())
+                        .child(ui::label(path.to_string_lossy().into_owned()).truncate()),
+                )
+                .child(close("Cancel"))
+                .child(ui::primary(ui::command(
+                    "confirm-video",
+                    if target.is_some() { "Confirm relink" } else { "Import" },
+                    cx,
+                    |app, cx| {
+                        if let Ingest::ConfirmVideo { path, target, .. } = std::mem::take(&mut app.ingest) {
+                            app.copy_video(path, target, cx);
+                        }
+                    },
+                ))),
             Ingest::Failed(error) => panel.child(div().flex_1().child(error.clone())).child(close("Dismiss")),
             Ingest::Awaiting(log) => {
                 if self.tab != Tab::Clip {

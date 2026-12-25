@@ -25,7 +25,7 @@ jobs:
           pacman -Su --needed --noconfirm git python rustup clang pkgconf \
             mpv libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader \
             fontconfig glib2 ffmpeg mesa ttf-dejavu xorg-server-xvfb \
-            xdotool imagemagick vulkan-swrast lua51
+            xdotool imagemagick vulkan-swrast lua51 dbus xdg-desktop-portal-gtk
           useradd --create-home --user-group builder
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

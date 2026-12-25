@@ -199,18 +199,21 @@ impl Clipper {
                             .truncate()
                             .child(clip.title()),
                     )
-                    .child(row().gap_2().child(label(self.clip_source(clip)).min_w_0().truncate()).when(
-                        self.library.recordings.iter().any(|r| r.part == source),
-                        |d| {
-                            d.child(label("·")).child(
-                                command("reopen", "Reopen cut", cx, move |app, cx| app.reopen(i, cx))
-                                    .h(px(22.))
-                                    .px_1()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(MUTED)),
-                            )
-                        },
-                    )),
+                    .child(
+                        row().gap_2().child(label(self.clip_source(clip)).min_w_0().truncate()).when_some(
+                            self.library.recordings.iter().find(|r| r.part == source),
+                            |d, r| {
+                                let action = if r.missing.is_some() { "Relink source" } else { "Reopen cut" };
+                                d.child(label("·")).child(
+                                    command("reopen", action, cx, move |app, cx| app.reopen(i, cx))
+                                        .h(px(22.))
+                                        .px_1()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(MUTED)),
+                                )
+                            },
+                        ),
+                    ),
             )
             .child(pick);
         div()

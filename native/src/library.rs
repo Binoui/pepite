@@ -337,6 +337,7 @@ impl Clipper {
     }
 
     pub fn open_import(&mut self, part: Part, cx: &mut Context<Self>) {
+        self.browser.images.retain(|key, _| !matches!(key, Poster::Recording(p, _) if *p == part));
         self.pending_import = Some(part);
         self.refreshing = None;
         self.refresh(cx);
@@ -353,6 +354,9 @@ impl Clipper {
         let clip = &self.library.clips[index];
         let part = clip.source();
         if let Some(i) = self.library.recordings.iter().position(|r| r.part == part) {
+            if self.library.recordings[i].missing.is_some() {
+                return self.relink_recording(part, cx);
+            }
             let end = clip.end.min(self.library.recordings[i].duration);
             let marks = Marks::between(clip.start, end);
             if marks.cut().is_some() {
@@ -515,7 +519,7 @@ impl Clipper {
     }
 
     fn load_latest(&mut self, cx: &mut Context<Self>) {
-        let Some(r) = self.library.recordings.first() else {
+        let Some(r) = self.library.recordings.first().filter(|r| r.missing.is_none()) else {
             self.browser.latest = None;
             return;
         };

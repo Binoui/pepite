@@ -37,6 +37,15 @@ pub struct CopySpan {
     pub first_video: f64,
 }
 
+// Relinking may reuse both the managed path and the previous file size.
+pub(super) fn remember_duration(path: &Path, duration: f64) {
+    if let Ok(meta) = path.metadata()
+        && let Ok(mut cache) = DURATIONS.lock()
+    {
+        cache.insert((path.to_string_lossy().into_owned(), meta.len()), Some(duration));
+    }
+}
+
 pub fn duration(path: &Path) -> Option<f64> {
     let size = path.metadata().ok()?.len();
     let key = (path.to_string_lossy().into_owned(), size);
