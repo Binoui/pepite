@@ -17,8 +17,10 @@ You can [open your own recording](#open-a-recording) or [try a sample](#try-a-sa
 
 ## Install
 
-On **Arch Linux x86_64**, the [Arch package](packaging/arch/INSTALL.md) installs both `pepite` and `pepite-desktop`.
-You can also [build the bundle](CONTRIBUTING.md#build-the-arch-package) from a checkout.
+Pépite releases are **source-only** while [binary distribution is under review](https://github.com/Binoui/pepite/issues/11).
+On **Arch Linux x86_64**, [build and install locally](packaging/arch/INSTALL.md) with the supplied
+`PKGBUILD` to get both commands and an application menu entry.
+You can also [prepare the Arch bundle](CONTRIBUTING.md#build-the-arch-package) from a Git checkout.
 
 ### Build from source
 

@@ -5,11 +5,6 @@ if (( $# < 1 || $# > 2 || EUID == 0 )) || [[ -z $1 ]]; then
     echo 'Usage (as a non-root user): bash packaging/arch/build OUTPUT_DIR [vX.Y.Z]' >&2
     exit 2
 fi
-if [[ -n ${CARGO_TARGET_DIR:-} && $CARGO_TARGET_DIR != /* ]]; then
-    echo 'CARGO_TARGET_DIR must be an absolute path.' >&2
-    exit 1
-fi
-
 commit=$(git rev-parse --verify HEAD)
 version=$(git show "$commit:native/Cargo.toml" | /usr/bin/python -c \
     'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["package"]["version"])')
@@ -34,32 +29,24 @@ work=$(mktemp -d "$output.tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
 archive="pepite-$version.tar.gz"
-git archive --prefix="pepite-$version/" -o "$work/$archive" "$commit"
-checksum=$(sha256sum < "$work/$archive")
+mkdir "$work/source"
+git archive --prefix="pepite-$version/" -o "$work/source/$archive" "$commit"
+checksum=$(sha256sum < "$work/source/$archive")
 git show "$commit:packaging/arch/PKGBUILD.in" |
-    sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/${checksum%% *}/g" > "$work/PKGBUILD"
-git show "$commit:packaging/arch/INSTALL.md" > "$work/INSTALL.md"
+    sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/${checksum%% *}/g" > "$work/source/PKGBUILD"
 
-cd "$work"
-PKGDEST="$PWD" SRCDEST="$PWD" BUILDDIR="$PWD" PKGEXT=.pkg.tar.zst makepkg --nosign
-shopt -s nullglob
-packages=(pepite-*-x86_64.pkg.tar.zst)
-if (( ${#packages[@]} != 1 )); then
-    echo 'Expected exactly one x86_64 package.' >&2
-    exit 1
-fi
-mkdir package
-bsdtar -xf "${packages[0]}" -C package
-bsdtar -xf "$archive"
-{
-    printf 'Source commit %s\n' "$commit"
-    sha256sum "${packages[0]}"
-    /usr/bin/python "pepite-$version/packaging/arch/audit.py" package
-} > DISTRIBUTION.txt
-grep -E '^(depend|optdepend|makedepend) = ' package/.PKGINFO > DEPENDENCIES.txt
+# Only stage sources and documentation. Compile the recipe in a separate
+# directory after handing the source bundle to the installation test.
+cd "$work/source"
+bsdtar -xf "$archive" -C "$work"
+src="$work/pepite-$version"
+cp "$src/LICENSE" "$src/packaging/arch/INSTALL.md" .
+makepkg --printsrcinfo | sed -nE 's/^[[:space:]]+((opt|make)?depends = .*)/\1/p' > DEPENDENCIES.txt
+test -s DEPENDENCIES.txt
+/usr/bin/python "$src/packaging/arch/notices.py" > THIRD_PARTY.txt
+sysroot=$(cd "$src/native" && rustc --print sysroot)
+cp "$sysroot/share/doc/rust/COPYRIGHT-library.html" .
 printf '%s\n' "$commit" > COMMIT
-mkdir release
-mv PKGBUILD "$archive" "${packages[0]}" INSTALL.md DEPENDENCIES.txt DISTRIBUTION.txt COMMIT release/
-cd release
-sha256sum * > SHA256SUMS
+sha256sum "$archive" PKGBUILD COMMIT LICENSE INSTALL.md DEPENDENCIES.txt THIRD_PARTY.txt COPYRIGHT-library.html > SHA256SUMS
+/usr/bin/python "$src/packaging/arch/audit.py" --source "$PWD"
 mv -T "$PWD" "$output"

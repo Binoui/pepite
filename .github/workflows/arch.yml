@@ -19,101 +19,126 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Install build and test dependencies
+      - name: Install source bundle tools
         run: |
           pacman -Sy --needed --noconfirm archlinux-keyring
-          pacman -Su --needed --noconfirm git python rustup clang pkgconf \
-            mpv libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader \
-            fontconfig glib2 ffmpeg mesa ttf-dejavu xorg-server-xvfb \
-            xdotool imagemagick vulkan-swrast lua51 dbus xdg-desktop-portal-gtk
+          pacman -Su --needed --noconfirm git python rustup
           useradd --create-home --user-group builder
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
 
-      - name: Test the release binaries and build the package as builder
+      - name: Prepare and audit the source bundle
         run: |
           chown -R builder:builder "$GITHUB_WORKSPACE"
           setpriv --reuid=builder --regid=builder --clear-groups --no-new-privs --reset-env \
-            env LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 bash -euo pipefail -s -- "$GITHUB_SHA" "$GITHUB_REF" <<'BUILD'
+            env LANG=C.UTF-8 bash -euo pipefail -s -- "$GITHUB_SHA" "$GITHUB_REF" <<'SOURCE'
           test "$(git rev-parse HEAD)" = "$1"
-          export CARGO_TARGET_DIR="$HOME/target" CARGO_BUILD_JOBS=2
-          (
-            cd native
-            rustup toolchain install --no-self-update
-            rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
-            cargo fmt --check
-            cargo test --release --locked
-            cargo build --release --locked
-          )
-          PEPITE_DESKTOP="$CARGO_TARGET_DIR/release/pepite-desktop" \
-            /usr/bin/python tests/test_native.py
+          (cd native && rustup toolchain install --no-self-update)
           /usr/bin/python -m unittest discover -s packaging/arch
-
           tag=()
           if [[ $2 == refs/tags/* ]]; then
             tag=("${2#refs/tags/}")
           fi
-          mkdir "$HOME/staging"
-          bash packaging/arch/build "$HOME/staging/dist" "${tag[@]}"
-          cp packaging/arch/smoke.py "$HOME/staging/"
-          BUILD
+          bash packaging/arch/build "$HOME/source" "${tag[@]}"
+          SOURCE
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: arch-install-test
-          path: /home/builder/staging/
+          name: arch-source-test
+          path: /home/builder/source/
           if-no-files-found: error
           retention-days: 1
 
   install:
     needs: build
     runs-on: ubuntu-24.04
-    container: archlinux:base@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
     steps:
-      - name: Install the window test tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: arch-source-test
+          path: source
+
+      # Both Arch containers see the download read-only. Only the runner's
+      # temporary directory carries the local package between them.
+      - name: Test and build the downloaded source as builder
+        working-directory: source
         run: |
+          sha256sum --strict --check SHA256SUMS
+          test "$(cat COMMIT)" = "$GITHUB_SHA"
+          test "$(gzip -dc pepite-*.tar.gz | git get-tar-commit-id)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/package"
+          docker run --rm -i \
+            --mount "type=bind,src=$PWD,dst=/source,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/package,dst=/package" \
+            archlinux:base-devel@sha256:77c25013573c376b92eb96021aa0e2920d7430c0cb81c44dcfe98838d4b05b4a \
+            bash -euo pipefail <<'CONTAINER'
+          pacman -Sy --needed --noconfirm archlinux-keyring
+          pacman -Su --needed --noconfirm git python rustup clang pkgconf \
+            mpv libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader \
+            fontconfig glib2 ffmpeg mesa ttf-dejavu xorg-server-xvfb \
+            xdotool imagemagick vulkan-swrast lua51 dbus xdg-desktop-portal-gtk
+          useradd --create-home --user-group builder
+          chown builder:builder /package
+          cd /home/builder
+          setpriv --reuid=builder --regid=builder --clear-groups --no-new-privs --reset-env \
+            env LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 bash -euo pipefail <<'BUILD'
+          cp /source/PKGBUILD /source/pepite-*.tar.gz .
+          mkdir checks
+          bsdtar -xf ./pepite-*.tar.gz -C checks --strip-components 1
+          export CARGO_TARGET_DIR="$HOME/target" CARGO_BUILD_JOBS=2
+          (
+            cd checks/native
+            rustup toolchain install --no-self-update
+            rustup default "$(rustup show active-toolchain | cut -d' ' -f1)"
+            cargo fmt --check
+            cargo test --release --locked
+          )
+          PKGDEST=/package SRCDEST="$PWD" BUILDDIR="$PWD" PKGEXT=.pkg.tar.zst makepkg --nosign
+          PEPITE_DESKTOP="$CARGO_TARGET_DIR/release/pepite-desktop" /usr/bin/python checks/tests/test_native.py
+          mkdir unpacked
+          bsdtar -xf /package/pepite-*-x86_64.pkg.tar.zst -C unpacked
+          /usr/bin/python checks/packaging/arch/audit.py unpacked
+          (cd /package && sha256sum pepite-*.pkg.tar.zst > SHA256SUMS)
+          BUILD
+          CONTAINER
+
+      - name: Install on clean Arch and test playback, imports, log pairing and Studio
+        working-directory: source
+        run: |
+          docker run --rm -i \
+            --mount "type=bind,src=$PWD,dst=/source,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/package,dst=/package,readonly" \
+            archlinux:base@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c \
+            bash -euo pipefail <<'CONTAINER'
           pacman -Sy --needed --noconfirm archlinux-keyring
           pacman -Su --needed --noconfirm python xorg-server-xvfb xdotool imagemagick ttf-dejavu \
             vulkan-swrast dbus xdg-desktop-portal-gtk
           useradd --create-home --user-group tester
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: arch-install-test
-
-      - name: Install with pacman and test the installed editor as tester
-        working-directory: dist
-        run: |
-          sha256sum --strict --check SHA256SUMS
-          pacman -U --noconfirm ./pepite-*.pkg.tar.zst
-          for file in usr/share/licenses/pepite/{LICENSE,THIRD_PARTY.txt}; do
-            expected=$(bsdtar -xOf ./pepite-*.pkg.tar.zst "$file" | sha256sum)
-            test "$expected" = "$(sha256sum < "/$file")"
+          (cd /package && sha256sum --strict --check SHA256SUMS)
+          pacman -U --noconfirm /package/pepite-*.pkg.tar.zst
+          for name in LICENSE THIRD_PARTY.txt COPYRIGHT-library.html; do
+            test "$(sha256sum < "/source/$name")" = "$(sha256sum < "/usr/share/licenses/pepite/$name")"
           done
-          install -m644 ../smoke.py /tmp/smoke.py
-          cd /home/tester
-          setpriv --reuid=tester --regid=tester --clear-groups --no-new-privs --reset-env \
-            env LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 /usr/bin/python -I /tmp/smoke.py
-
-      - name: Verify native imports, log pairing and Studio after restart
-        working-directory: dist
-        run: |
           mkdir /tmp/checks
-          bsdtar -xf ./pepite-*.tar.gz -C /tmp/checks --strip-components 1 \
+          bsdtar -xf /source/pepite-*.tar.gz -C /tmp/checks --strip-components 1 \
             'pepite-*/packaging/arch/smoke.py' 'pepite-*/tests/test_native.py' \
             'pepite-*/tests/fixtures/wow-v22-midnight.txt'
           cd /home/tester
           setpriv --reuid=tester --regid=tester --clear-groups --no-new-privs --reset-env \
-            env LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 /usr/bin/python -I /tmp/checks/tests/test_native.py --installed \
+            env LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 bash -euo pipefail <<'TEST'
+          /usr/bin/python -I /tmp/checks/packaging/arch/smoke.py
+          /usr/bin/python -I /tmp/checks/tests/test_native.py --installed \
             NativeWindowTests.test_import_and_relink_through_native_picker \
             NativeWindowTests.test_match_wow_log_and_reopen_before_export \
             NativeWindowTests.test_split_wow_recording_with_clock_step \
             NativeWindowTests.test_native_montage
+          TEST
+          CONTAINER
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: pepite-arch-x86_64
-          path: dist/
+          name: pepite-arch-source
+          path: source/
           if-no-files-found: error

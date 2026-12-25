@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
@@ -38,9 +39,38 @@ SUPPLEMENTS = {
     "wayland-protocols-plasma": ["plasma-wayland-protocols/COPYING.LIB"],
 }
 
+# Additional texts for material credited inside the published sources.
+EXTRA_TEXTS = {
+    ("etagere", "0.2.15"): APACHE,  # LICENSE-APACHE only contains a pointer to the terms.
+    ("gpui", "0.3.0"): ("terminal.txt",),
+    ("gpui_renderer_wgpu", "0.3.0"): ("terminal.txt", "slug.txt"),
+}
+
+# Keep whole comment blocks, including the grant, conditions and disclaimer.
+# The reviewed digest pins the output. This is not a general license classifier.
+COMMENT = re.compile(r"^[ \t]*(?:/\*(?s:.*?)\*/|//(?![!/]).*(?:\n(?:[ \t]*\n)*[ \t]*//(?![!/]).*)*)", re.M)
+CREDIT = re.compile(r"^[ \t*/]*(?:copyright (?!notice\b|file\b)|permission (?:is hereby|to (?:use|copy))"
+                    r"|redistribution and use )", re.M | re.I)
+
+
+def source_notices(source):
+    for path in (source / "src").rglob("*"):
+        if path.suffix not in {".rs", ".wgsl"} or not path.is_file():
+            continue
+        data = path.read_text()
+        if CREDIT.search(data):
+            for block in COMMENT.findall(data):
+                if CREDIT.search(block):
+                    yield block.strip()
+
 
 def cargo(*args):
     return subprocess.check_output(["cargo", *args, "--locked", "--color", "never"], cwd=ROOT / "native", text=True)
+
+
+def rust_docs():
+    sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], cwd=ROOT / "native", text=True)
+    return Path(sysroot.strip()) / "share/doc/rust"
 
 
 def notices(package):
@@ -57,14 +87,12 @@ def notices(package):
         if not fallback or expected not in (package["license"] or "").replace("/", " OR ").split(" OR "):
             raise SystemExit(f"Missing license for {key}")
         files.update(LICENSES / filename for filename in fallback)
-        # AccessKit and Pathfinder retain the attributions in their Rust headers.
-        credits = {line.removeprefix("// ") for path in source.rglob("*.rs")
-                   for line in path.read_text().splitlines() if line.startswith("// Copyright ")}
-        if credits:
-            yield "\n".join(sorted(credits))
 
-    files.update(p for p in source.iterdir() if p.is_file() and p.name.upper().startswith(("COPYRIGHT", "NOTICE")))
+    yield from source_notices(source)
+    files.update(p for p in source.iterdir() if p.is_file() and p.name.upper().startswith(
+        ("COPYRIGHT", "NOTICE", "AUTHORS")))
     files.update(source / path for path in SUPPLEMENTS.get(name, []))
+    files.update(LICENSES / path for path in EXTRA_TEXTS.get(key, ()))
     if name.startswith("wayland-protocols"):
         files.update(source.glob("*/LICENSES/*.txt"))
         for path in sorted(source.rglob("*.xml")):
@@ -73,6 +101,8 @@ def notices(package):
                 yield f"{path.relative_to(source)}\n{copyright.strip()}"
     if key == ("option-ext", "0.2.0"):
         yield "Unmodified source available at https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate"
+    if key == ("image", "0.25.10"):
+        yield "This software is based in part on the work of the Independent JPEG Group."
 
     for path in sorted(files):
         text = path.read_text().strip()
@@ -97,6 +127,12 @@ def main():
             texts[text].add(f"{' '.join(name)} ({package['license']})")
     if wanted:
         raise SystemExit(f"Missing crate metadata for {sorted(wanted)}")
+    # Rust's standard library is linked into the executables outside the Cargo graph.
+    # Its copyright inventory ships alongside this file.
+    licenses = rust_docs() / "licenses"
+    for name in ("Apache-2.0", "BSD-2-Clause", "LLVM-exception", "MIT", "Unicode-3.0"):
+        path = licenses / f"{name}.txt"
+        texts[path.read_text().strip()].add(f"Rust standard library — {path.name}")
     for crates, text in sorted((sorted(crates), text) for text, crates in texts.items()):
         print(*crates, sep="\n")
         print(f"\n{text}\n")

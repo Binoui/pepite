@@ -67,32 +67,45 @@ bash packaging/arch/build dist/arch
 (cd dist/arch && sha256sum --strict --check SHA256SUMS)
 ```
 
-Use a new or empty output directory for each build. The builder packages
-the committed files at HEAD. To check a release, append its existing tag
+Use a new or empty output directory for each build. This creates a **source-only**
+bundle from the committed files at HEAD. To check a release, append its existing tag
 to the build command, for example `bash packaging/arch/build dist/tag v0.2.0`.
 The tag must point to HEAD and match the version in `native/Cargo.toml`.
 
-The builder checks the finished package against the locked Linux dependency
-tree and writes `DISTRIBUTION.txt` into the bundle. Follow the
-[binary distribution review](packaging/arch/licenses/README.md) when changing
-dependencies and before publication. Run the audit regression tests with
-`python -m unittest discover -s packaging/arch`.
+The builder checks the archive contents, the notice digests and the locked
+Linux dependency tree. Follow the [notice review](packaging/arch/licenses/README.md)
+when changing dependencies or preparing a release. Run the regression tests
+with `python -m unittest discover -s packaging/arch`.
 
-To rebuild from a bundle, extract it into a fresh directory, verify the checksums,
-and run `makepkg` beside the supplied PKGBUILD and source archive. See the
-[installation guide](packaging/arch/INSTALL.md) for a sample export, rollback
-and removal. Keep the whole bundle so the source and build recipe stay together.
+Build the package in a separate directory to keep the original bundle clean.
+
+```sh
+local_build=$(mktemp -d)
+cp dist/arch/PKGBUILD dist/arch/pepite-*.tar.gz "$local_build/"
+(cd "$local_build" && PKGDEST="$PWD" makepkg --nosign)
+mkdir "$local_build/unpacked"
+bsdtar -xf "$local_build"/pepite-*.pkg.tar.zst -C "$local_build/unpacked"
+python packaging/arch/audit.py "$local_build/unpacked"
+```
+
+The audit prints the package contents, license metadata, source references,
+linked libraries and media build settings. Keep the compiled files local.
+See the [installation guide](packaging/arch/INSTALL.md) for installation,
+a sample export, rollback and removal.
 
 ## Verify the installed package
 
 The [Arch workflow](.github/workflows/arch.yml) tests pull requests, main,
-and version tags. It runs `cargo fmt --check`, `cargo test --release --locked`,
-and `tests/test_native.py` against the release build.
-A second job installs the package in a fresh Arch environment without a
-checkout. It previews and exports the sample, then runs the picker, combat
-log, split recording and Studio tests against `/usr/bin/pepite-desktop`.
-Any skipped installed test fails the job. The workflow uploads
-`pepite-arch-x86_64` after these checks pass. Publication is a separate step.
+and version tags. The first job prepares the source bundle. The second job
+verifies that download and builds the recipe without a checkout. It runs
+`cargo fmt --check`, `cargo test --release --locked`, `tests/test_native.py`
+and the package audit in Arch. A clean Arch container on the same runner
+installs the temporary package and checks all three license files. It previews
+and exports the sample, then runs the picker, combat log, split recording
+and Studio tests against `/usr/bin/pepite-desktop`. A skipped installed test
+fails the job. Both uploads contain only source and documentation. Use only
+the final `pepite-arch-source` artifact from a successful tag run for a public
+release. Publication is a separate step.
 
 To repeat the checks, use a disposable Arch environment with `python`,
 `xorg-server-xvfb`, `xdotool`, `imagemagick`, `ttf-dejavu`, `vulkan-swrast`,
@@ -119,7 +132,9 @@ before reopening imports and rendering a saved montage.
 
 Run this release check in a disposable Arch environment with the test tools
 above. Keep the candidate and a trusted Python-backed bundle in separate
-folders. Verify both with `sha256sum --strict --check SHA256SUMS`. The
+folders. Verify both with `sha256sum --strict --check SHA256SUMS`. In the
+candidate source bundle run `PKGDEST="$PWD" makepkg --nosign` as a regular
+user. The bundle checksums cover the inputs to this local build. The
 reference package is `0.2.0-1` from [df7c8a8](https://github.com/Binoui/pepite/commit/df7c8a89b86d1643526e95ea324d2ad5672eeb99).
 It needs its matching system Python version. The Rust revision is `0.2.0-2`.
 
