@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pépite
+GenericName=Video Clip Editor
+Comment=Trim game recordings and build montages
+Exec=pepite-desktop
+Icon=pepite-desktop
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=clips;gameplay;WoW;montage;
+StartupWMClass=pepite-desktop

@@ -26,7 +26,6 @@ pub struct Config {
     pub sessions: PathBuf,
     pub inbox: PathBuf,
     pub wow: PathBuf,
-    pub port: u16,
     pub cap: u64,
     pub proc_name: Option<String>,
     pub host: String,
@@ -72,10 +71,6 @@ impl Config {
         };
         let inbox = get("INBOX").map(PathBuf::from).unwrap_or_else(|| default_inbox(&home));
         let wow = get("WOW").map(PathBuf::from).unwrap_or_else(|| default_wow(&home));
-        let port = get("PORT")
-            .unwrap_or_else(|| "8765".into())
-            .parse::<u16>()
-            .context("PEPITE_PORT must be a valid port")?;
         let cap_gb = get("CAP_GB")
             .unwrap_or_else(|| "120".into())
             .parse::<f64>()
@@ -88,7 +83,6 @@ impl Config {
             sessions,
             inbox,
             wow,
-            port,
             cap,
             proc_name: get("PROC"),
             host: get("HOST").unwrap_or_default(),

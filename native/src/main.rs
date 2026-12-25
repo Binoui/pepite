@@ -23,12 +23,14 @@ enum Tab {
 }
 
 impl Tab {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Library => "Pépite · Library",
-            Self::Clip => "Pépite · Clip",
-            Self::Studio => "Pépite · Studio",
-        }
+    fn title(self, sample: bool) -> String {
+        let app = if sample { "Pépite · Sample" } else { "Pépite" };
+        let tab = match self {
+            Self::Library => "Library",
+            Self::Clip => "Clip",
+            Self::Studio => "Studio",
+        };
+        format!("{app} · {tab}")
     }
 }
 
@@ -69,6 +71,7 @@ struct Clipper {
     refreshing: Option<Task<()>>,
     mode: Mode,
     notice: Notice,
+    startup_issues: Vec<String>,
     error: Option<String>,
     track: Rc<Cell<Bounds<Pixels>>>,
     overview: ui::Overview,
@@ -234,6 +237,7 @@ impl Clipper {
             refreshing: None,
             mode: Mode::Exact,
             notice: Notice::Idle,
+            startup_issues: Vec::new(),
             error: None,
             track: Default::default(),
             overview: Default::default(),
@@ -277,11 +281,16 @@ impl Clipper {
             return;
         }
         let desk = self.desk.clone();
-        let list = cx.background_spawn(async move { desk.library() });
+        let check_setup = !self.browser.loaded || !self.startup_issues.is_empty();
+        let list =
+            cx.background_spawn(async move { (desk.library(), check_setup.then(|| desk.startup_issues())) });
         self.refreshing = Some(cx.spawn(async move |this, cx| {
-            let result = list.await;
+            let (result, issues) = list.await;
             let _ = this.update(cx, |app, cx| {
                 app.refreshing = None;
+                if let Some(issues) = issues {
+                    app.startup_issues = issues;
+                }
                 match result {
                     Err(e) => app.error = Some(e.to_string()),
                     Ok(library) => app.set_library(library, cx),
@@ -312,7 +321,20 @@ impl Clipper {
                 self.park(cx);
             }
         }
-        if let Some(part) = self.pending_import.take() {
+        if first
+            && self.desk.is_sample()
+            && let Some((index, marks)) = self
+                .library
+                .recordings
+                .iter()
+                .enumerate()
+                .find_map(|(i, r)| self.desk.sample_cut(&r.part).map(|marks| (i, marks)))
+        {
+            self.open(index, Some(marks), cx);
+            self.notice = Notice::Message(
+                "Sample cut   ·   Press P to preview and Ctrl+Enter to export to the sample folder.".into(),
+            );
+        } else if let Some(part) = self.pending_import.take() {
             if let Some(i) = self.library.recordings.iter().position(|row| row.part == part) {
                 self.open(i, None, cx);
             } else {
@@ -814,6 +836,27 @@ enum Action {
     Export,
 }
 
+fn editor_window(desk: Desk, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Clipper>>> {
+    let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
+    let sample = desk.is_sample();
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(900.), px(570.))),
+            app_id: Some("pepite-desktop".into()),
+            ..Default::default()
+        },
+        move |window, cx| {
+            let app = cx.new(|cx| Clipper::new(desk, window, cx));
+            window.set_window_title(&Tab::Library.title(sample));
+            window
+                .subscribe(&app, cx, move |_, tab, window, _| window.set_window_title(&tab.title(sample)))
+                .detach();
+            app
+        },
+    )
+}
+
 fn main() -> anyhow::Result<()> {
     let desk = Desk::from_env()?;
     gpui_platform::application().run(move |cx: &mut App| {
@@ -823,23 +866,7 @@ fn main() -> anyhow::Result<()> {
             }
         })
         .detach();
-        let bounds = Bounds::centered(None, size(px(1240.), px(800.)), cx);
-        let desk = desk.clone();
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(900.), px(570.))),
-                app_id: Some("pepite-desktop".into()),
-                ..Default::default()
-            },
-            move |window, cx| {
-                let app = cx.new(|cx| Clipper::new(desk, window, cx));
-                window.set_window_title(Tab::Library.title());
-                window.subscribe(&app, cx, |_, tab, window, _| window.set_window_title(tab.title())).detach();
-                app
-            },
-        )
-        .detach_and_log_err(cx);
+        editor_window(desk.clone(), cx).detach_and_log_err(cx);
         cx.activate(true);
     });
     Ok(())

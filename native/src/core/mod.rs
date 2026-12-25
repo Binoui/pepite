@@ -11,6 +11,7 @@ pub mod imports;
 pub mod montage;
 pub mod recorder;
 pub mod sample;
+pub mod startup;
 pub mod store;
 pub mod studio;
 pub mod time_util;

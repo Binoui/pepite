@@ -345,11 +345,43 @@ impl Moment {
 #[derive(Clone)]
 pub struct Desk {
     inner: Arc<CoreDesk>,
+    sample: Option<Arc<tempfile::TempDir>>,
 }
 
 impl Desk {
     pub fn from_env() -> Result<Self> {
-        Ok(Self { inner: CoreDesk::from_env()? })
+        Ok(Self { inner: CoreDesk::from_env()?, sample: None })
+    }
+
+    pub fn sample(&self) -> Result<Self> {
+        let (cfg, dir) = pepite_core::core::sample::prepare_sample(&self.inner.cfg)?;
+        Ok(Self { inner: CoreDesk::new(cfg), sample: Some(Arc::new(dir)) })
+    }
+
+    pub fn is_sample(&self) -> bool {
+        self.sample.is_some()
+    }
+
+    pub fn sample_cut(&self, part: &Part) -> Option<Marks> {
+        (self.is_sample() && part.name() == pepite_core::core::sample::SAMPLE_VIDEO)
+            .then(|| Marks::between(2., 12.))
+    }
+
+    pub fn settings(&self) -> &pepite_core::core::config::Config {
+        &self.inner.cfg
+    }
+
+    pub fn startup_issues(&self) -> Vec<String> {
+        use pepite_core::core::startup::{check_folder, check_media_tools};
+        let cfg = self.settings();
+        [
+            check_media_tools(),
+            check_folder(&cfg.inbox, "PEPITE_INBOX"),
+            check_folder(&cfg.sessions, "PEPITE_DIR"),
+        ]
+        .into_iter()
+        .filter_map(|result| result.err().map(|e| e.to_string()))
+        .collect()
     }
 
     pub fn library(&self) -> Result<Library> {

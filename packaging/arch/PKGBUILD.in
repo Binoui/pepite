@@ -8,6 +8,7 @@ license=('MIT' 'Apache-2.0')
 depends=('ffmpeg' 'mpv' 'glibc' 'libgcc' 'libxcb' 'libxkbcommon'
          'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'glib2')
 optdepends=('vulkan-driver: run the native editor with the driver for your GPU'
+            'xdg-desktop-portal-impl: open recordings and combat logs with the system file picker'
             'systemd: autostart background recording'
             'hyprland: detect the monitor for recording'
             'gpu-screen-recorder: record gameplay'
@@ -27,6 +28,8 @@ package() {
     local target="${CARGO_TARGET_DIR:-$PWD/native/target}/release"
     install -Dm755 "$target/pepite" "$pkgdir/usr/bin/pepite"
     install -Dm755 "$target/pepite-desktop" "$pkgdir/usr/bin/pepite-desktop"
+    install -Dm644 packaging/arch/pepite-desktop.desktop "$pkgdir/usr/share/applications/pepite-desktop.desktop"
+    install -Dm644 packaging/arch/pepite-desktop.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/pepite-desktop.svg"
 
     local licenses="$pkgdir/usr/share/licenses/$pkgname"
     install -Dm644 LICENSE "$licenses/LICENSE"

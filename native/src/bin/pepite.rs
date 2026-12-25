@@ -1,9 +1,6 @@
 use pepite_core::core::{
-    Desk, clip_format,
-    config::Config,
-    games::cs2::collect,
-    recorder,
-    sample::{find_in_path, run_sample},
+    Desk, clip_format, config::Config, games::cs2::collect, recorder, sample::run_sample,
+    startup::find_in_path,
 };
 use std::env;
 use std::path::PathBuf;
@@ -121,8 +118,7 @@ fn run() -> Result<i32, String> {
         return Ok(0);
     }
 
-    let cfg = Config::from_env()
-        .map_err(|_| "Check that PEPITE_PORT is an integer and PEPITE_CAP_GB is a number.".to_owned())?;
+    let cfg = Config::from_env().map_err(|e| e.to_string())?;
 
     match refs.as_slice() {
         ["autostart"] => {

@@ -53,16 +53,30 @@ To install both `pepite` and `pepite-desktop` into `~/.cargo/bin`:
 (cd native && cargo install --locked --path .)
 ```
 
-You can launch `pepite-desktop` directly or via `pepite open` / `pepite desktop`. No background server or systemd
-session is required for editing.
+## First launch
+
+Open **Pépite** from the Arch application menu, run `pepite open` or launch `pepite-desktop` directly.
+An empty Library offers three ways to get started.
+
+- **Open recording** (**Ctrl+I**) copies an MP4 or MKV into your Library. You can also drop the file onto the window.
+- **Try a sample** (**S**) opens a separate window with a ten-second cut ready to preview.
+- **Set up recording** (**C**) shows your recording folder, missing tools and commands to copy.
+  Press **Esc** to go back. Capture starts only when you run a recorder command or configure autostart.
+
+Editing works without WoW, Hyprland or a systemd user session. If the Library reports a missing media tool
+or an unwritable folder, install FFmpeg with `ffprobe` or correct the indicated path. Reopen Pépite after
+changing environment variables.
 
 ## Try a sample
+
+Choose **Try a sample** in the empty Library. Press **P** to preview and **Ctrl+Enter** to export.
+To open the sample Library at any time, run
 
 ```bash
 pepite desktop --sample
 ```
 
-Pépite generates a short video and a synthetic WoW combat log. Press **Ctrl+2** to
+The command generates a short video and a synthetic WoW combat log. Press **Ctrl+2** to
 open **Clip**, then choose **Clip** beside the double kill. Press **P** to preview
 the cut and **Ctrl+Enter** to export it.
 The MP4 and JSON stay in the `sample` folder under your export folder, normally
