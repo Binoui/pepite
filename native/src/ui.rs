@@ -1030,6 +1030,9 @@ impl Render for Clipper {
                 }
             }))
             .child(self.header(short, cx));
+        for error in &self.startup_issues {
+            root = root.child(div().px_4().py_2().bg(rgb(0x492525)).child(error.clone()));
+        }
         if let Some(error) = &self.error {
             root = root.child(div().px_4().py_2().bg(rgb(0x492525)).child(error.clone()));
         }

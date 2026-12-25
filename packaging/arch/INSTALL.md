@@ -1,6 +1,7 @@
 # Pépite on Arch Linux x86_64
 
-One package installs the native Rust CLI (`pepite`) and GPUI desktop app (`pepite-desktop`).
+One package installs the native Rust CLI (`pepite`), GPUI desktop app (`pepite-desktop`)
+and a **Pépite** application menu entry.
 Use an up-to-date Arch system. The desktop editor needs X11 or Wayland and
 a working Vulkan driver for your GPU. Background recording is optional and requires separate setup.
 
@@ -31,16 +32,20 @@ and check again. Close any running older version before launching Pépite.
 
 ## Export a first clip
 
-1. Run `pepite desktop --sample`. In Library, press **Ctrl+2** to open the
-   temporary recording with two WoW kills in Clip. Background recording stays off.
-2. Press Right twice, then **I**, **L**, **O**. Press **P** to preview
-   seconds 2 through 12. Press **Ctrl+Enter** to export.
+1. Launch **Pépite** or run `pepite open`. In the empty Library, choose **Try a sample**.
+   A separate window opens with a ten-second cut of two WoW kills. Capture stays off.
+2. Press **P** to preview and **Ctrl+Enter** to export.
 3. Look in `~/Videos/pepite/sample` for the MP4 and JSON files.
    If you set `PEPITE_INBOX`, look in its `sample` subfolder instead.
 
-Run `pepite open` (or `pepite-desktop` directly). Choose **Import** in
-Library or drop an H.264 MP4 or MKV with one AAC track or no audio into
-the window. You can trim immediately or match a WoW log first.
+Close the sample window to return to your Library. If your Library already has recordings
+or clips, run `pepite desktop --sample` and press **Ctrl+2**. Press Right twice, then **I**,
+**L**, **O** to select seconds 2 through 12.
+
+Choose **Open recording** or **Import** in Library, or drop an H.264 MP4 or MKV
+with one AAC track or no audio into the window. If the file picker fails to open,
+install a file chooser portal such as `xdg-desktop-portal-gtk` and restart your desktop session.
+You can trim immediately or match a WoW log first.
 Pépite stores a copy in the inbox. Allow twice the file size for an MKV.
 Press **Ctrl+1** to review saved clips, then **A** to add each one to a
 project. Choose **Open in Studio** to arrange, brief, send to T3, or export it.
@@ -62,6 +67,9 @@ Python-backed release, also stop any leftover `pepite.service`.)
   and run `sudo pacman -R pepite`.
 
 Pacman leaves your recordings, imports, clips and Studio projects in place.
+Keep existing `PEPITE_DIR`, `PEPITE_INBOX`, `PEPITE_WOW`, hotkeys and recorder autostart
+entries. The editor ignores the retired `PEPITE_PORT` setting. The optional CS2 listener
+uses its own `PEPITE_CS2_PORT` setting.
 Reopen the editor after switching versions. If you use background recording,
 restart it with `pepite autostart`. Only one recorder can use a recording folder at a time.
 

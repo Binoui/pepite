@@ -120,6 +120,8 @@ impl Finder {
 #[derive(Default)]
 pub struct Browser {
     pub loaded: bool,
+    pub recording_setup: Option<String>,
+    pub sample_window: Option<WindowHandle<Clipper>>,
     pub shelf: Shelf,
     pub gallery: bool,
     pub recording_list: bool,
@@ -218,6 +220,8 @@ impl Clipper {
         let cuts = self.parked.iter().chain(current).any(|(part, draft)| match draft.marks {
             Marks::Empty => false,
             Marks::In(_) => true,
+            // Opening the suggested sample cut alone does not create unsaved work.
+            marks if draft.title.trim().is_empty() && self.desk.sample_cut(part) == Some(marks) => false,
             Marks::Range(cut) => !self.library.clips.iter().any(|clip| {
                 clip.covers(part, cut)
                     && (draft.title.trim().is_empty() || clip.title() == draft.title.trim())

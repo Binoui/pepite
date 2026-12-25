@@ -16,6 +16,7 @@ import zlib
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "packaging" / "arch"))
@@ -320,6 +321,44 @@ class NativeWindowTests(unittest.TestCase):
 
     def assertApprox(self, a: float, b: float, tol: float = 0.1):
         self.assertLessEqual(abs(a - b), tol, f"{a} != {b} (±{tol})")
+
+    def test_first_launch_and_sample_export(self):
+        from smoke import first_launch
+        first_launch(str(Path(BINARY).resolve()))
+
+    def test_existing_install_preserves_recordings_and_hyprland_settings(self):
+        home = self.tmp_path
+        self.desk.inbox = home / "Documents/projects/wow-videos/inbox"
+        self.desk.root = home / "Custom recording folder"
+        self.desk.root.mkdir()
+        recording = self.desk.root / "2024-01-15_20-00-00.mp4"
+        shutil.copyfile(self.media / "old.mp4", recording)
+        config = home / ".config/hypr/hyprland.conf"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            f"env = PEPITE_DIR,{self.desk.root}\n"
+            "exec-once = /usr/bin/pepite autostart\n"
+            "bind = ALT, F10, exec, /usr/bin/pepite open\n"
+            "bind = ALT, F11, exec, /usr/bin/pepite split\n"
+            "bind = ALT, F12, exec, /usr/bin/pepite tag\n"
+        )
+        name = seed_import(self.desk, self.media / "old.mp4", paired=True)
+        folder = self.desk.inbox / ".imports" / name.removesuffix(".mp4")
+        before = {p: p.read_bytes() for p in (config, recording, *folder.iterdir())}
+        env = self.desk.env()
+        del env["PEPITE_INBOX"]
+        env["PEPITE_PORT"] = "obsolete"
+        with patch.object(self.desk, "env", return_value=env):
+            with clipper(self.desk, home) as (keys, _, _, _):
+                keys("Right", "Right", "i", "l", "o", "ctrl+Return")
+                wait_until(lambda: inbox_metadata(self.desk))
+        [sidecar] = inbox_metadata(self.desk)
+        meta = json.loads(sidecar.read_text())
+        self.assertEqual(meta["session"], name)
+        self.assertEqual([e["who"] for e in meta["events"]], ["Ash", "Ember"])
+        self.assertFalse((home / "Videos/pepite").exists())
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data, str(path))
 
     def test_seek_back_from_a_live_edge_without_waiting_for_new_footage(self):
         session = use_media(self.media, self.desk.root)

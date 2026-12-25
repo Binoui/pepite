@@ -1,63 +1,24 @@
-use super::{config::Config, ffmpeg, time_util::local_ymdhms_to_epoch};
+use super::{config::Config, ffmpeg, startup};
 use anyhow::{Context, Result, bail};
-use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
+pub const SAMPLE_VIDEO: &str = "2025-06-14_20-00-00.mp4";
 const DURATION: u32 = 18;
 const KILLS: &[(u32, &str, u32)] = &[(8, "Ember", 440), (10, "Frost", 660)];
 
-pub fn find_in_path(program: &str) -> Option<PathBuf> {
-    let path_var = env::var_os("PATH")?;
-    for dir in env::split_paths(&path_var) {
-        let candidate = dir.join(program);
-        if is_executable(&candidate) {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        {
-            let with_exe = dir.join(format!("{program}.exe"));
-            if is_executable(&with_exe) {
-                return Some(with_exe);
-            }
-        }
-    }
-    None
-}
-
-fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else { return false };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
 pub fn sample_config(cfg: &Config, root: &Path) -> Result<Config> {
-    for tool in ["ffmpeg", "ffprobe"] {
-        if find_in_path(tool).is_none() {
-            bail!("Install {tool} to open the desktop sample.");
-        }
-    }
-
     let mut sample = cfg.clone();
     sample.sessions = root.join("sessions");
     sample.wow = root.join("wow");
     sample.inbox = cfg.inbox.join("sample");
-    sample.port = 0;
+    startup::check_media_tools()?;
+    startup::check_folder(&sample.inbox, "PEPITE_INBOX")?;
     sample.t3_project = String::new();
 
     fs::create_dir_all(&sample.sessions)?;
-    let video = sample.sessions.join("2025-06-14_20-00-00.mp4");
+    let video = sample.sessions.join(SAMPLE_VIDEO);
     let hue = KILLS.iter().map(|(at, _, _)| format!("90*gte(t,{at})")).collect::<Vec<_>>().join("+");
     let tones = KILLS
         .iter()
@@ -109,7 +70,6 @@ pub fn sample_config(cfg: &Config, root: &Path) -> Result<Config> {
 
     let logs = sample.wow.join("Logs");
     fs::create_dir_all(&logs)?;
-    let _ = local_ymdhms_to_epoch(2025, 6, 14, 20, 0, 0);
     let log = logs.join("WoWCombatLog-061425_200000.txt");
     let mut lines = String::new();
     lines.push_str("06/14/2025 20:00:00.0000  ZONE_CHANGE,489,\"Warsong Gulch\",0\n");
@@ -124,9 +84,17 @@ pub fn sample_config(cfg: &Config, root: &Path) -> Result<Config> {
     Ok(sample)
 }
 
-pub fn run_sample(cfg: &Config, binary: &Path) -> Result<i32> {
-    let dir = tempfile::Builder::new().prefix("pepite-sample-").tempdir()?;
+pub fn prepare_sample(cfg: &Config) -> Result<(Config, tempfile::TempDir)> {
+    let dir = tempfile::Builder::new()
+        .prefix("pepite-sample-")
+        .tempdir()
+        .context("Cannot create a temporary sample folder. Check your temporary directory permissions.")?;
     let sample = sample_config(cfg, dir.path())?;
+    Ok((sample, dir))
+}
+
+pub fn run_sample(cfg: &Config, binary: &Path) -> Result<i32> {
+    let (sample, _dir) = prepare_sample(cfg)?;
     let status = Command::new(binary)
         .env("PEPITE_DIR", &sample.sessions)
         .env("PEPITE_INBOX", &sample.inbox)

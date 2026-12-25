@@ -1,6 +1,7 @@
 mod finder;
 mod recordings;
 mod saved;
+mod welcome;
 
 use super::*;
 use crate::{
@@ -44,6 +45,21 @@ impl Clipper {
         if self.browser.shelf == Find {
             self.finder_key(ev, cx);
             return;
+        }
+        if self.welcome_visible() && !m.control && !self.browser.searching {
+            match key {
+                "escape" if self.browser.recording_setup.is_some() => {
+                    self.browser.recording_setup = None;
+                    cx.notify();
+                    return;
+                }
+                "c" => {
+                    self.show_recording_setup(cx);
+                    return;
+                }
+                "s" if self.browser.recording_setup.is_none() => return self.try_sample(cx),
+                _ => {}
+            }
         }
         if m.control && key == "f" {
             self.browser.searching = true;
@@ -411,6 +427,7 @@ impl Clipper {
         let short = w.viewport_size().height < px(690.);
         let head = self.shelves(short, cx);
         let body = match self.browser.shelf {
+            _ if self.welcome_visible() => self.welcome(cx),
             Shelf::Saved => self.saved_clips(w, cx),
             Shelf::Recordings => self.recordings(w, cx),
             Shelf::Projects | Shelf::Destination => self.projects(cx),

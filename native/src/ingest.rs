@@ -83,6 +83,13 @@ impl Clipper {
             let selected = picker
                 .await
                 .unwrap_or_else(|_| Err(anyhow::anyhow!("Cannot open the file picker.")))
+                .map_err(|e| {
+                    if cfg!(target_os = "linux") {
+                        e.context("Cannot open the file picker. Check your desktop portal or install xdg-desktop-portal-gtk.")
+                    } else {
+                        e
+                    }
+                })
                 .map(|paths| paths.and_then(|mut paths| paths.pop()));
             let _ = this.update(cx, |app, cx| {
                 app.ingest = Ingest::Idle;
