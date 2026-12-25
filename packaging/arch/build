@@ -48,10 +48,18 @@ if (( ${#packages[@]} != 1 )); then
     echo 'Expected exactly one x86_64 package.' >&2
     exit 1
 fi
-bsdtar -xOf "${packages[0]}" .PKGINFO | grep -E '^(depend|optdepend|makedepend) = ' > DEPENDENCIES.txt
+mkdir package
+bsdtar -xf "${packages[0]}" -C package
+bsdtar -xf "$archive"
+{
+    printf 'Source commit %s\n' "$commit"
+    sha256sum "${packages[0]}"
+    /usr/bin/python "pepite-$version/packaging/arch/audit.py" package
+} > DISTRIBUTION.txt
+grep -E '^(depend|optdepend|makedepend) = ' package/.PKGINFO > DEPENDENCIES.txt
 printf '%s\n' "$commit" > COMMIT
 mkdir release
-mv PKGBUILD "$archive" "${packages[0]}" INSTALL.md DEPENDENCIES.txt COMMIT release/
+mv PKGBUILD "$archive" "${packages[0]}" INSTALL.md DEPENDENCIES.txt DISTRIBUTION.txt COMMIT release/
 cd release
 sha256sum * > SHA256SUMS
 mv -T "$PWD" "$output"

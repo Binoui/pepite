@@ -67,6 +67,12 @@ the committed files at HEAD. To check a release, append its existing tag
 to the build command, for example `bash packaging/arch/build dist/tag v0.2.0`.
 The tag must point to HEAD and match the version in `native/Cargo.toml`.
 
+The builder checks the finished package against the locked Linux dependency
+tree and writes `DISTRIBUTION.txt` into the bundle. Follow the
+[binary distribution review](packaging/arch/licenses/README.md) when changing
+dependencies and before publication. Run the audit regression tests with
+`python -m unittest discover -s packaging/arch`.
+
 To rebuild from a bundle, extract it into a fresh directory, verify the checksums,
 and run `makepkg` beside the supplied PKGBUILD and source archive. See the
 [installation guide](packaging/arch/INSTALL.md) for a sample export, rollback
