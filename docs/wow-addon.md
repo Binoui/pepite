@@ -85,10 +85,10 @@ stale login clock. Refreshing a clip cannot recover that missing reading.
 
 ## Check the integration
 
-From the repository root with Lua 5.1 and the Python environment installed,
-run `PYTHONPATH=src .venv/bin/python tests/test_wow_addon.py`. The test
-loads the addon, simulates a duel, battleground and UI reload, then decodes
-the resulting save.
+From the repository root, run `(cd native && cargo test --release --locked --test wow_addon_lua)`.
+Install `lua5.1` first so the round-trip test loads the addon, simulates a duel,
+battleground and UI reload, then decodes the resulting save. See the separate
+[WoW sync checks](wow-sync.md) for matching a combat log to video.
 
 For a live trial, mark two plays close together during combat. Check both
 times after a reload and refresh. Compare a duel result, a named capture

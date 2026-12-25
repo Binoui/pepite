@@ -306,8 +306,17 @@ impl Clipper {
                 recordings.iter().find(|row| row.part == review.recording.part && row.missing.is_none())
             {
                 let live = review.recording.live;
+                let sync_changed = review.recording.sync_revision() != row.sync_revision();
+                if sync_changed {
+                    // A pending timeline belongs to the old pairing, including after Detach.
+                    review.timeline = None;
+                    review.game = Default::default();
+                    review.selected = None;
+                    review.filter = None;
+                    review.moments_error = None;
+                }
                 review.recording = row.clone();
-                if live || self.tab == Tab::Clip {
+                if live || sync_changed || self.tab == Tab::Clip {
                     self.load_timeline(cx);
                 }
             } else {

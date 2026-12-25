@@ -39,10 +39,10 @@ Xvfb GPUI window suite from the repository root:
 PEPITE_DESKTOP="$PWD/native/target/release/pepite-desktop" python3 tests/test_native.py
 ```
 
-The native file picker test runs when `dbus-run-session` and `xdg-desktop-portal-gtk`
-are installed. It opens MP4 and MKV files on a private display and session bus, then
-restarts the editor and relinks a moved copy. The test reports a skip if those tools
-are unavailable.
+The native file picker tests use a private display and session bus. They open MP4
+and MKV files, relink a moved copy, and [match a WoW log](docs/wow-sync.md) before
+restarting the editor and checking the exported frames. Both tests report a skip
+if `dbus-run-session` or `xdg-desktop-portal-gtk` is unavailable.
 
 For a bug fix, add a test that fails on the original behavior. In your pull
 request, link the issue, describe what changes for players, and list the

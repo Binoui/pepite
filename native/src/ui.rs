@@ -469,12 +469,14 @@ impl Clipper {
         }
         if moments.is_empty() {
             side = side.child(
-                label(if r.timeline.is_some() {
-                    "Reading game events…"
+                label(if !r.recording.sync_error.is_empty() {
+                    r.recording.sync_error.clone()
+                } else if r.timeline.is_some() {
+                    "Reading game events…".into()
                 } else if r.filter.is_some() {
-                    "No matching moments"
+                    "No matching moments".into()
                 } else {
-                    "No moments yet. Use I and O to mark your cut."
+                    "No moments yet. Use I and O to mark your cut.".into()
                 })
                 .px_3()
                 .py_2()
@@ -520,7 +522,8 @@ impl Clipper {
                     .py_2()
                     .border_t_1()
                     .border_color(rgb(LINE))
-                    .child(label(format!("Synced: {}", sync.anchor)).truncate())
+                    .child(label(format!("Synced at {}", precise(sync.video_t))))
+                    .child(label(sync.anchor.clone()).truncate())
                     .child(
                         row()
                             .mt_1()

@@ -19,9 +19,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "packaging" / "arch"))
-from smoke import check_clip, running, xvfb  # noqa: E402
+from smoke import check_clip, running, wait_for, xvfb  # noqa: E402
 
 BINARY = os.environ.get("PEPITE_DESKTOP")
+needs_picker = unittest.skipUnless(
+    shutil.which("dbus-run-session") and Path("/usr/share/xdg-desktop-portal/portals/gtk.portal").exists(),
+    "the native file picker needs dbus-run-session and xdg-desktop-portal-gtk",
+)
 
 START = datetime(2026, 11, 20, 20, 0, 0).timestamp()
 SKEW = 0.4
@@ -219,7 +223,15 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False):
                 title = subprocess.check_output(["xdotool", "getwindowname", window], env=env, timeout=5)
                 return title.strip().endswith(tab.encode())
 
-            def choose(path):
+            def match_ready():
+                # The first row shows a gold Match action once both the log and paused frame are ready.
+                rgb = subprocess.check_output(
+                    ["magick", "import", "-window", window, "-crop", "80x26+1060+69",
+                     "-depth", "8", "rgb:-"], env=env, timeout=5,
+                )
+                return any(r > 210 and g > 155 and b < 130 for r, g, b in zip(rgb[::3], rgb[1::3], rgb[2::3]))
+
+            def choose(path, *, wait_for_match=False):
                 dialog = subprocess.check_output(
                     ["xdotool", "search", "--sync", "--onlyvisible", "--name", "^Open File$"],
                     env=env, timeout=20,
@@ -236,15 +248,45 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False):
                     env=env, stdout=subprocess.DEVNULL,
                 ).returncode == 1)
                 subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
+                if wait_for_match:
+                    wait_until(match_ready)
 
             if video:
                 keys("ctrl+2")
                 wait_until(lambda: showing("Clip"))
                 wait_for_frame(frame)
             if picker:
-                yield keys, choose, frame, showing
+                yield keys, choose, frame, mouse, showing
             else:
                 yield keys, frame if video else pixel, mouse, showing
+
+
+def make_sync_media(root: Path) -> Path:
+    # White flashes announce three visible events. The log clock crosses midnight.
+    path = root / "midnight.mp4"
+    flashes = "between(n,40,47)+between(n,1370,1377)+between(n,2392,2399)"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=20:d=122",
+        "-vf", f"drawbox=0:0:48:48:black:fill,drawbox=0:0:48:48:white:fill:enable='{flashes}'",
+        "-c:v", "libx264", "-preset", "ultrafast", "-g", "40", "-sc_threshold", "0", str(path),
+    ], check=True, timeout=30)
+    return path
+
+
+def flash_times(video: Path) -> list[float]:
+    # Measure the decoded video independently of the timeline and clip metadata.
+    probe = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "frame=best_effort_timestamp_time", "-of", "json", video,
+    ], timeout=15)
+    frames = json.loads(probe)["frames"]
+    luma = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", video, "-vf", "crop=2:2:16:16,extractplanes=y",
+        "-fps_mode", "passthrough", "-f", "rawvideo", "-",
+    ], timeout=30)[::4]
+    assert len(luma) == len(frames)
+    return [float(frames[i]["best_effort_timestamp_time"]) for i, y in enumerate(luma)
+            if y > 128 and (not i or luma[i - 1] <= 128)]
 
 
 def saved_plays(desk: DeskEnv):
@@ -561,16 +603,14 @@ class NativeWindowTests(unittest.TestCase):
     def test_clip_from_import_paired_fast(self):
         self._run_import_after_restart(paired=True, mode="fast")
 
-    @unittest.skipUnless(shutil.which("dbus-run-session") and
-                         Path("/usr/share/xdg-desktop-portal/portals/gtk.portal").exists(),
-                         "the native file picker needs dbus-run-session and xdg-desktop-portal-gtk")
+    @needs_picker
     def test_import_and_relink_through_native_picker(self):
         source = self.tmp_path / "Raid night.mp4"
         shutil.copyfile(self.media / "old.mp4", source)
         mkv = self.tmp_path / "Arena.mkv"
         subprocess.run(["ffmpeg", "-v", "error", "-i", source, "-c", "copy", mkv], check=True)
         imports = self.desk.inbox / ".imports"
-        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, showing):
+        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, _, showing):
             keys("ctrl+i")
             choose(source)
             wait_until(lambda: showing("Clip"))
@@ -582,7 +622,7 @@ class NativeWindowTests(unittest.TestCase):
             wait_until(lambda: len(list(imports.glob("*/video.mp4"))) == 2)
 
         moved = copy.rename(self.tmp_path / "Moved.mp4")
-        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, showing):
+        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, _, showing):
             keys("ctrl+f", "r", "a", "i", "d", "Return", "Return")
             choose(moved)
             wait_until(lambda: showing("Clip"))
@@ -595,6 +635,102 @@ class NativeWindowTests(unittest.TestCase):
         meta = json.loads(sidecar.read_text())
         self.assertEqual(meta["session"], copy.parent.name + ".mp4")
         check_clip(self.desk.inbox, meta, 2, 12)
+
+    def _check_sync_exports(self, keys, *, part, elapsed, length, cues):
+        def export(*strokes):
+            old = set(inbox_metadata(self.desk))
+            keys(*strokes, "ctrl+Return")
+            [sidecar] = wait_for("exported clip", lambda: set(inbox_metadata(self.desk)) - old)
+            return sidecar, json.loads(sidecar.read_text())
+
+        # Select one second after a keyframe. Fast includes that extra second.
+        keys("Right", "i", *(["l"] * (length // 10)), "o")
+        for mode, key, offset in [("exact", "e", 0), ("fast", "f", 1)]:
+            with self.subTest(mode=mode):
+                sidecar, meta = export(key)
+                self.assertEqual((meta["game"], meta["part"], meta["mode"]), ("wow", part, mode))
+                self.assertApprox(meta["start"], 1)
+                self.assertApprox(meta["end"], length + 1)
+                self.assertApprox(meta["session_time"], elapsed + 1)
+                self.assertApprox(meta["offset"], offset, 0.05)
+                events = meta["events"]
+                companion = json.loads(sidecar.with_suffix(".pepite.json").read_text())["events"]
+                self.assertEqual([e["who"] for e in events], list(cues))
+                self.assertEqual([e["target"] for e in companion], list(cues))
+                flashes = flash_times(sidecar.with_suffix(".mp4"))
+                for t, cue, event, fact in zip(flashes, cues.values(), events, companion, strict=True):
+                    self.assertApprox(t, cue - elapsed - 1 + offset, 0.05)
+                    self.assertApprox(event["t"], t, 0.15)
+                    self.assertApprox(fact["t"], t, 0.15)
+
+        # Navigate to the last moment in the reopened editor. Mark this play
+        # should put the visible cue 20 seconds into a shorter clip.
+        sidecar, meta = export("shift+n", "c", "e")
+        self.assertApprox(meta["session_time"], cues["Gale"] - 20, 0.15)
+        [event] = meta["events"]
+        self.assertEqual(event["who"], "Gale")
+        [flash] = flash_times(sidecar.with_suffix(".mp4"))
+        self.assertApprox(flash, 20, 0.15)
+        self.assertApprox(event["t"], flash, 0.15)
+
+    @needs_picker
+    def test_match_wow_log_and_reopen_before_export(self):
+        video = make_sync_media(self.tmp_path)
+        log = self.tmp_path / "Raid.txt"
+        fixture = REPO / "tests/fixtures/wow-v22-midnight.txt"
+        shutil.copyfile(fixture, log)
+        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, mouse, showing):
+            keys("ctrl+i")
+            choose(video)
+            wait_until(lambda: showing("Clip"))
+            start = wait_for_frame(frame)
+            [local_video] = (self.desk.inbox / ".imports").glob("*/video.mp4")
+            sync = local_video.with_name("sync.json")
+            keys("Right", "Right")
+            wait_for_frame(frame, start)
+            keys("ctrl+g")
+            choose(log, wait_for_match=True)
+            # Replacing a file leaves the original open handle readable.
+            previous = frame()
+            changed = self.tmp_path / "changed.txt"
+            changed.write_text(log.read_text().replace("Ash-", "Blaze-"))
+            changed.replace(log)
+            mouse(640, 82, "click", "1")
+            wait_for_frame(frame, previous)
+            self.assertFalse(sync.exists())
+            keys("Escape")
+            shutil.copyfile(fixture, log)
+            keys("ctrl+g")
+            choose(log, wait_for_match=True)
+            mouse(640, 82, "click", "1")
+            wait_until(sync.exists)
+            self.assertApprox(json.loads(sync.read_text())["video_t"], 2, 0.05)
+
+        log.unlink()
+        video.unlink()
+        with clipper(self.desk, self.tmp_path) as (keys, _, _, _):
+            self._check_sync_exports(keys, part=0, elapsed=0, length=120,
+                                     cues={"Ash": 2, "Ember": 68.5, "Gale": 119.6})
+
+    def test_split_wow_recording_with_clock_step(self):
+        video = make_sync_media(self.tmp_path)
+        hls = self.tmp_path / "hls"
+        hls.mkdir()
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-i", video, "-c", "copy", "-f", "hls", "-hls_time", "6",
+            "-hls_list_size", "0", "-hls_playlist_type", "event", "-hls_segment_type", "fmp4",
+            "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", hls / "seg%05d.m4s",
+            hls / "index.m3u8",
+        ], check=True, timeout=30)
+        session = use_media(self.tmp_path, self.desk.root, splits=(10,), game="wow")
+        # The PC clock advances by 600 ms after 84 s. Only the last kill sees the step.
+        for segment in sorted(session.glob("*.m4s"))[14:]:
+            written = segment.stat().st_mtime + 0.6
+            os.utime(segment, (written, written))
+        log = CombatLog(self.desk.logs, T0)
+        log.kill(T0 + 2, foe("Ash")).kill(T0 + 68.5, foe("Ember")).kill(T0 + 119.6 + 0.6, foe("Gale")).write()
+        with clipper(self.desk, self.tmp_path) as (keys, _, _, _):
+            self._check_sync_exports(keys, part=1, elapsed=60, length=60, cues={"Ember": 68.5, "Gale": 119.6})
 
     def test_native_montage(self):
         blue, green, red = saved_plays(self.desk)
