@@ -95,12 +95,16 @@ jobs:
             cargo fmt --check
             cargo test --release --locked
           )
-          PKGDEST=/package SRCDEST="$PWD" BUILDDIR="$PWD" PKGEXT=.pkg.tar.zst makepkg --nosign
-          PEPITE_DESKTOP="$CARGO_TARGET_DIR/release/pepite-desktop" /usr/bin/python checks/tests/test_native.py
+          # Audit the file makepkg reports before copying it to the shared mount.
+          export PKGDEST="$PWD" PKGEXT=.pkg.tar.zst
+          makepkg --nosign
+          package=$(makepkg --packagelist)
           mkdir unpacked
-          bsdtar -xf /package/pepite-*-x86_64.pkg.tar.zst -C unpacked
+          bsdtar -xf "$package" -C unpacked
           /usr/bin/python checks/packaging/arch/audit.py unpacked
-          (cd /package && sha256sum pepite-*.pkg.tar.zst > SHA256SUMS)
+          PEPITE_DESKTOP="$CARGO_TARGET_DIR/release/pepite-desktop" /usr/bin/python checks/tests/test_native.py
+          install -m644 "$package" /package/pepite.pkg.tar.zst
+          (cd /package && sha256sum pepite.pkg.tar.zst > SHA256SUMS)
           BUILD
           CONTAINER
 
@@ -117,7 +121,7 @@ jobs:
             vulkan-swrast dbus xdg-desktop-portal-gtk
           useradd --create-home --user-group tester
           (cd /package && sha256sum --strict --check SHA256SUMS)
-          pacman -U --noconfirm /package/pepite-*.pkg.tar.zst
+          pacman -U --noconfirm /package/pepite.pkg.tar.zst
           for name in LICENSE THIRD_PARTY.txt COPYRIGHT-library.html; do
             test "$(sha256sum < "/source/$name")" = "$(sha256sum < "/usr/share/licenses/pepite/$name")"
           done
