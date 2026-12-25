@@ -141,20 +141,61 @@ where
     running: F,
     pub games: Vec<GameSpec>,
     pub active_game: Option<GameSpec>,
+    #[cfg(target_os = "linux")]
+    directory_lock: Option<DirectoryLock>,
     gsr: Option<Child>,
     collector: Option<Cs2Listener>,
     pub ticks: usize,
 }
 
+#[cfg(target_os = "linux")]
+struct DirectoryLock(fs::File);
+
+#[cfg(target_os = "linux")]
+impl Drop for DirectoryLock {
+    fn drop(&mut self) {
+        // A concurrent fork can briefly hold another descriptor until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 impl<F: Fn(&str) -> bool> Recorder<F> {
     pub fn new(cfg: Config, store: Arc<Store>, running: F, games: Option<Vec<GameSpec>>) -> Self {
         let games = games.unwrap_or_else(|| default_games(&cfg));
-        Self { cfg, store, running, games, active_game: None, gsr: None, collector: None, ticks: 0 }
+        Self {
+            cfg,
+            store,
+            running,
+            games,
+            active_game: None,
+            #[cfg(target_os = "linux")]
+            directory_lock: None,
+            gsr: None,
+            collector: None,
+            ticks: 0,
+        }
     }
 
-    pub fn start(&self) -> Result<()> {
+    pub fn start(&mut self) -> Result<()> {
         fs::create_dir_all(&self.store.root)?;
+        // Only a sole watcher can treat a leftover .live as a crashed capture.
+        #[cfg(target_os = "linux")]
+        let lock = {
+            let dir = fs::File::open(&self.store.root)?;
+            dir.try_lock().map_err(|e| {
+                anyhow::anyhow!(
+                    "Cannot lock {}. Check for another Pépite recorder. {e}",
+                    self.store.root.display()
+                )
+            })?;
+            DirectoryLock(dir)
+        };
         self.store.end();
+        self.store.ensure_idle()?;
+        #[cfg(target_os = "linux")]
+        {
+            self.directory_lock = Some(lock);
+        }
         self.tidy();
         Ok(())
     }

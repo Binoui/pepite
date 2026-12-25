@@ -4,6 +4,7 @@ use pepite_core::core::{
     ffmpeg::Mode,
     gameplay,
     games::wow::{addon::enrich, finder::Query, sync::Snapshot},
+    hash::sha256_hex,
     montage::Cut,
     time_util::{format_local_session_stamp, parse_session_stamp},
 };
@@ -254,6 +255,37 @@ fn cs2_events_build_timeline_and_summary() {
     assert_eq!(tl.moments[1].text, "2 kills · AK47");
     assert_eq!(tl.moments[2].text, "Bomb planted");
     assert_eq!(tl.zones[0].label, "de_mirage");
+}
+
+#[test]
+fn timestamped_original_survives_import_export_rotation_and_removal() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let original = desk.store.root.join("2025-01-02_03-04-05.mp4");
+    make_test_mp4(&original, 3);
+    let checksum = sha256_hex(&fs::read(&original).unwrap());
+    let name = desk.import_video(&original).unwrap();
+    let copy = desk.imports.get(&name).unwrap().path;
+    let clip = desk.export(&name, 0, 0.5, 2.5, "clip", "", Mode::Exact).unwrap();
+    let export = desk.clip_path(clip["file"].as_str().unwrap()).unwrap();
+
+    let captured = desk.store.begin("wow").unwrap();
+    make_test_hls(&captured.path, 2);
+    desk.store.end();
+    assert_eq!(desk.store.prune(0), [captured.name]);
+    assert!(!captured.path.exists());
+    assert_eq!(sha256_hex(&fs::read(&copy).unwrap()), checksum);
+    assert_eq!(sha256_hex(&fs::read(&original).unwrap()), checksum);
+    desk.remove_import(&name).unwrap();
+    assert!(!copy.exists());
+    assert_eq!(sha256_hex(&fs::read(&original).unwrap()), checksum);
+    assert!(export.is_file());
+    let row = desk.state().sessions.into_iter().find(|r| r.name == "2025-01-02_03-04-05.mp4").unwrap();
+    assert_eq!(row.size, fs::metadata(original).unwrap().len());
+    assert_eq!(row.room, None);
 }
 
 #[test]

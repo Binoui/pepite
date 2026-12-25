@@ -54,16 +54,24 @@ If you use background recording, stop the active recorder unit with
 Python-backed release, also stop any leftover `pepite.service`.)
 
 - To upgrade, repeat the install steps from a newer bundle.
-- To roll back, verify the previous bundle and run
+- **Before rolling back**, move unrelated files and folders out of the recording folder.
+  Earlier recorders can delete timestamped MP4s and directories on startup or during rotation.
+  Verify the previous bundle and run
   `sudo pacman -U ./pepite-*.pkg.tar.zst` in that folder. Confirm the downgrade.
 - To remove Pépite, remove any autostart entries or key bindings you added
   and run `sudo pacman -R pepite`.
 
 Pacman leaves your recordings, imports, clips and Studio projects in place.
 Reopen the editor after switching versions. If you use background recording,
-restart it with `pepite autostart`. Arch updates to shared libraries
-can require a new build of Pépite. Use a matching build or rebuild from source
-if an older package no longer runs.
+restart it with `pepite autostart`. Only one recorder can use a recording folder at a time.
+
+After upgrading, older recordings without a `.pepite-session` marker remain playable
+and consume space outside the recorder's cap. Manage those files manually.
+If an old `.live` file blocks startup, confirm that all recorders have stopped
+before moving that file out of the recording folder.
+
+Arch updates to shared libraries can require a new build of Pépite.
+Use a matching build or rebuild from source if an older package no longer runs.
 
 ## Package contents
 

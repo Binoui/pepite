@@ -81,7 +81,8 @@ Closing the window removes the temporary recording and log.
 Copies use extra space under `PEPITE_INBOX/.imports`, outside the recorder's size cap.
 For an MKV, allow twice the file size during import. Pépite removes the temporary MKV
 after it creates the MP4. To free that space, switch **Recordings** to list view and choose **Remove**.
-Your original and any clips you exported stay intact.
+Your original and any clips you exported stay intact. Even timestamped MP4s in
+`PEPITE_DIR` are outside [automatic rotation](#what-the-recorder-can-delete).
 
 ### Match a WoW combat log to a recording
 
@@ -197,6 +198,18 @@ bind = ALT, F11, exec, /usr/bin/pepite split
 bind = ALT, F12, exec, /usr/bin/pepite tag
 ```
 
+### What the recorder can delete
+
+Pépite marks new HLS recordings and saved ranges with a hidden `.pepite-session` file.
+When they exceed `PEPITE_CAP_GB` together, the recorder deletes the oldest eligible
+recordings first. Live and kept recordings count toward the cap and stay protected.
+**Unkeep** makes a saved range eligible for rotation again.
+
+Standalone files, imports and older recordings without the marker stay outside the cap.
+You can still open older recordings. Manage their disk space yourself after upgrading.
+Pépite also skips rotation for folders containing unrecognized files or symbolic links.
+Use a dedicated recording folder and keep backups elsewhere.
+
 <details>
 <summary>Experimental Counter-Strike 2 support</summary>
 
@@ -216,7 +229,7 @@ All settings are optional environment variables:
 | `PEPITE_INBOX` | `~/Videos/pepite` | Exported clips, imports, and Studio projects |
 | `PEPITE_T3_PROJECT` | unset | Optional T3 Code project path or ID for direct handoff |
 | `PEPITE_WOW` | OS default WoW folder | WoW install folder for combat logs and addon saves |
-| `PEPITE_CAP_GB` | `120` | Delete oldest unkept sessions past this size |
+| `PEPITE_CAP_GB` | `120` | Size cap for [recorder-managed sessions](#what-the-recorder-can-delete) |
 | `PEPITE_PROC` | `Wow.exe` | WoW process name that starts a recording |
 | `PEPITE_AUDIO` | `World of Warcraft` | PipeWire application whose sound is recorded for WoW |
 | `PEPITE_CS2` | discovered via Steam | CS2 install folder for `pepite setup cs2` |
