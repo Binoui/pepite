@@ -160,10 +160,9 @@ impl Desk {
         let tags = s.tags();
         let mut rows = Vec::with_capacity(parts.len());
         let mut total_dur = 0.0;
-        for (i, p) in parts.iter().enumerate() {
+        for p in &parts {
             total_dur += p.duration;
-            let end = parts.get(i + 1).map_or(f64::INFINITY, |next| next.offset);
-            let part_tags = tags.iter().filter(|&&t| t >= p.offset && t < end).count();
+            let part_tags = p.tag_times(&tags).count();
             let summary = tl.summary(s, p);
             if p.live && parts.len() > 1 {
                 let _ = s.media_path(p);
@@ -193,8 +192,8 @@ impl Desk {
             game_id,
             game_title: title,
             duration: total_dur,
+            tags: rows.iter().map(|p| p.tags).sum(),
             parts: rows,
-            tags: tags.len(),
             room: None,
         }
     }

@@ -316,6 +316,14 @@ impl Log {
                 if fi.encounter_id == enc_id && fi.end.is_none() {
                     fi.end = Some(at);
                     fi.ok = Some(trim_ascii(f[5]) == b"1");
+                    if fi.ok == Some(true) {
+                        self.moments.push(Moment {
+                            at,
+                            kind: "boss".into(),
+                            who: Some(fi.boss.clone()),
+                            spell: None,
+                        });
+                    }
                     break;
                 }
             }

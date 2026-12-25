@@ -1,4 +1,7 @@
-use crate::core::{clock::Clock, time_util::round_n};
+use crate::core::{
+    clock::Clock,
+    time_util::{event_time, round_n},
+};
 use serde_json::{Map, Value, json};
 
 pub fn bomb_text(state: &str) -> Option<&'static str> {
@@ -168,10 +171,9 @@ pub fn build(events: &[Value], t0: f64, dur: f64) -> Cs2Timeline {
         }
 
         if let Some(mut m) = moment
-            && t0 <= at
-            && at <= end
+            && let Some(t) = event_time(clock.of_wall(at), 0.0, dur)
         {
-            m.insert("t".into(), json!(round_n(clock.of_wall(at), 3)));
+            m.insert("t".into(), json!(t));
             moments.push(m);
         }
     }

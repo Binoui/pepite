@@ -1,6 +1,8 @@
+mod common;
+
+use common::{has_ffmpeg, make_test_hls, test_desk};
 use pepite_core::core::{
-    Desk, clip_format,
-    config::Config,
+    clip_format,
     ffmpeg::Mode,
     gameplay,
     games::wow::{addon::enrich, finder::Query, sync::Snapshot},
@@ -9,33 +11,12 @@ use pepite_core::core::{
     time_util::{format_local_session_stamp, parse_session_stamp},
 };
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
-}
-
-fn has_ffmpeg() -> bool {
-    Command::new("ffmpeg").arg("-version").output().is_ok_and(|o| o.status.success())
-        && Command::new("ffprobe").arg("-version").output().is_ok_and(|o| o.status.success())
-}
-
-fn test_desk(tmp: &Path) -> std::sync::Arc<Desk> {
-    let sessions = tmp.join("sessions");
-    let inbox = tmp.join("inbox");
-    let wow = tmp.join("wow");
-    fs::create_dir_all(&sessions).unwrap();
-    fs::create_dir_all(wow.join("Logs")).unwrap();
-    let mut env = HashMap::new();
-    env.insert("PEPITE_DIR".into(), sessions.to_string_lossy().into_owned());
-    env.insert("PEPITE_INBOX".into(), inbox.to_string_lossy().into_owned());
-    env.insert("PEPITE_WOW".into(), wow.to_string_lossy().into_owned());
-    env.insert("PEPITE_CAP_GB".into(), "120".into());
-    env.insert("PEPITE_T3_PROJECT".into(), String::new());
-    Desk::new(Config::from_map(&env).unwrap())
 }
 
 fn make_test_mp4(path: &Path, seconds: u32) {
@@ -76,59 +57,6 @@ fn make_test_mp4(path: &Path, seconds: u32) {
         .status()
         .unwrap();
     assert!(status.success(), "ffmpeg failed creating test mp4");
-}
-
-fn make_test_hls(dir: &Path, seconds: u32) {
-    fs::create_dir_all(dir).unwrap();
-    let status = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=320x180:rate=30",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440",
-            "-t",
-            &seconds.to_string(),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "ultrafast",
-            "-g",
-            "30",
-            "-keyint_min",
-            "30",
-            "-sc_threshold",
-            "0",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-f",
-            "hls",
-            "-hls_time",
-            "6",
-            "-hls_list_size",
-            "0",
-            "-hls_playlist_type",
-            "event",
-            "-hls_segment_type",
-            "fmp4",
-            "-hls_fmp4_init_filename",
-            "init.mp4",
-            "-hls_segment_filename",
-        ])
-        .arg(dir.join("seg%05d.m4s"))
-        .arg(dir.join("index.m3u8"))
-        .status()
-        .unwrap();
-    assert!(status.success(), "ffmpeg failed creating test hls");
 }
 
 #[test]
