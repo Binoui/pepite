@@ -49,6 +49,7 @@ jobs:
           )
           PEPITE_DESKTOP="$CARGO_TARGET_DIR/release/pepite-desktop" \
             /usr/bin/python tests/test_native.py
+          /usr/bin/python -m unittest discover -s packaging/arch
 
           tag=()
           if [[ $2 == refs/tags/* ]]; then
@@ -86,6 +87,10 @@ jobs:
         run: |
           sha256sum --strict --check SHA256SUMS
           pacman -U --noconfirm ./pepite-*.pkg.tar.zst
+          for file in usr/share/licenses/pepite/{LICENSE,THIRD_PARTY.txt}; do
+            expected=$(bsdtar -xOf ./pepite-*.pkg.tar.zst "$file" | sha256sum)
+            test "$expected" = "$(sha256sum < "/$file")"
+          done
           install -m644 ../smoke.py /tmp/smoke.py
           cd /home/tester
           setpriv --reuid=tester --regid=tester --clear-groups --no-new-privs --reset-env \

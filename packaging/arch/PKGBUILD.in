@@ -4,7 +4,8 @@ pkgrel=1
 pkgdesc='Native World of Warcraft clip editor and background recorder'
 arch=('x86_64')
 url='https://github.com/Binoui/pepite'
-license=('MIT' 'Apache-2.0')
+license=('MIT' 'Apache-2.0' 'BSD-2-Clause' 'BSD-3-Clause' 'CC0-1.0' 'ISC'
+         'MPL-2.0' 'Unicode-3.0' 'Zlib')
 depends=('ffmpeg' 'mpv' 'glibc' 'libgcc' 'libxcb' 'libxkbcommon'
          'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader' 'fontconfig' 'glib2')
 optdepends=('vulkan-driver: run the native editor with the driver for your GPU'

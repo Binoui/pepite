@@ -86,5 +86,8 @@ Use a matching build or rebuild from source if an older package no longer runs.
 `COMMIT` identifies the source archive. `PKGBUILD` checks that archive before
 building. See CONTRIBUTING.md inside the source for build requirements.
 `DEPENDENCIES.txt` lists runtime, optional and build dependencies.
+`DISTRIBUTION.txt` records the packaged files, Rust crate versions and license
+declarations, linked libraries and the builder's mpv and FFmpeg configurations.
+Your system packages may have changed since that build.
 Find the MIT license and Rust dependency notices in
 `/usr/share/licenses/pepite/` after installation.
