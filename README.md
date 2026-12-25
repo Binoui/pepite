@@ -78,6 +78,21 @@ Closing the window removes the temporary recording and log.
 3. Press **I** at the start of the play and **O** at the end. Press **P** to preview,
    then press **Ctrl+Enter** or choose **Export clip**. You can trim with or without a combat log.
 
+Moving or renaming the original is fine once the import finishes. Keep a backup outside
+the recorder folder, especially when using older versions that rotate timestamped MP4s.
+
+### Restore a missing recording
+
+If Pépite's local `video.mp4` goes missing, open **Library → Recordings**, find the
+**Missing** entry and choose **Relink**. Select the original MP4 or MKV, or the moved
+local MP4. Pépite restores a copy under the same recording ID and keeps its label,
+WoW sync, exported clips and Studio projects. **Import** always creates a separate entry,
+even for files with the same name.
+
+Pépite checks the file contents against a checksum saved at import. Older imports
+have no checksum. Confirm that you chose the same recording before reusing the saved
+timing. Relink needs the import's metadata folder to still exist.
+
 Copies use extra space under `PEPITE_INBOX/.imports`, outside the recorder's size cap.
 For an MKV, allow twice the file size during import. Pépite removes the temporary MKV
 after it creates the MP4. To free that space, switch **Recordings** to list view and choose **Remove**.

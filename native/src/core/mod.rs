@@ -24,7 +24,7 @@ use games::{
     wow::{finder::Query, sync::SyncInfo},
 };
 use handoff::{Handoff, HistoryEntry, PreparedPrompt};
-use imports::{Imports, LogPreview, Session, is_import_name};
+use imports::{Imports, LogPreview, MissingMedia, Session, is_import_name};
 use montage::Cut;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -55,6 +55,7 @@ pub struct SessionRow {
     pub live: bool,
     pub kept: bool,
     pub imported: bool,
+    pub missing: Option<MissingMedia>,
     pub sync: Option<SyncInfo>,
     pub sync_error: String,
     pub size: u64,
@@ -154,6 +155,10 @@ impl Desk {
     }
 
     fn build_session_row(&self, s: &Session, size: u64) -> SessionRow {
+        let missing = match s {
+            Session::Import(imp) => imp.missing,
+            Session::Store(_) => None,
+        };
         let game_id = s.game();
         let tl = self.timeline_for(&game_id);
         let parts = s.parts();
@@ -187,6 +192,7 @@ impl Desk {
             live: s.live(),
             kept: s.kept(),
             imported,
+            missing,
             sync,
             sync_error,
             size,
@@ -219,9 +225,6 @@ impl Desk {
 
         for imp in self.imports.sessions() {
             let sz = imp.size();
-            if sz == 0 && !imp.path.is_file() {
-                continue;
-            }
             sessions.push(self.build_session_row(&Session::Import(imp), sz));
         }
         sessions.sort_by(|a, b| b.name.cmp(&a.name));
@@ -393,6 +396,22 @@ impl Desk {
 
     pub fn import_video(&self, path: &Path) -> Result<String> {
         Ok(self.imports.add_from_path(path)?.name)
+    }
+
+    pub fn relink_import(&self, name: &str, path: &Path) -> Result<()> {
+        self.imports.relink(name, path)
+    }
+
+    pub fn in_recorder_session(&self, path: &Path) -> bool {
+        let (Ok(root), Ok(source)) = (self.cfg.sessions.canonicalize(), path.canonicalize()) else {
+            return false;
+        };
+        source
+            .strip_prefix(root)
+            .ok()
+            .and_then(|p| p.iter().next())
+            .and_then(|name| name.to_str())
+            .is_some_and(store::valid_session_name)
     }
 
     pub fn preview_log(&self, name: &str, path: &Path) -> Result<LogPreview> {

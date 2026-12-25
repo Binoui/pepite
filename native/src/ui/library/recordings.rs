@@ -20,11 +20,28 @@ impl Clipper {
         let r = &self.library.recordings[i];
         let resumed = self.parked.contains_key(&r.part)
             || self.current.as_ref().is_some_and(|open| open.recording.part == r.part);
-        let mut cover = self
-            .photo(&Poster::Recording(r.part.clone(), r.first))
-            .h(px(height))
-            .child(duration_badge(r.duration));
-        let status = if r.live {
+        let missing = r.missing.is_some();
+        let relink = || {
+            let part = r.part.clone();
+            primary(command(("relink", i), "Relink", cx, move |app, cx| {
+                app.relink_recording(part.clone(), cx)
+            }))
+        };
+        let mut cover = if missing {
+            row()
+                .relative()
+                .justify_center()
+                .rounded_md()
+                .bg(rgb(0x24262c))
+                .when(gallery, |d| d.child(relink()))
+                .when(!gallery, |d| d.child(icon(FILM, 22., MUTED)))
+        } else {
+            self.photo(&Poster::Recording(r.part.clone(), r.first)).child(duration_badge(r.duration))
+        }
+        .h(px(height));
+        let status = if missing {
+            Some("Missing")
+        } else if r.live {
             Some("LIVE")
         } else if r.imported {
             Some("Imported")
@@ -57,14 +74,22 @@ impl Clipper {
                     .child(r.place.clone().unwrap_or_else(|| r.label())),
             )
             .child(
-                label(if r.place.is_some() {
+                label(if missing {
+                    let name = r.part.name();
+                    format!(
+                        "Imported {}  {}  ·  {}",
+                        &name[..10],
+                        name[11..19].replace('-', ":"),
+                        &name[20..26]
+                    )
+                } else if r.place.is_some() {
                     format!("{}  ·  {}", r.label(), r.game)
                 } else {
                     r.game.clone()
                 })
                 .truncate(),
             );
-        if resumed {
+        if resumed && !missing {
             title = title.child(label("Continue in Clip").text_color(rgb(GOLD)));
         }
         let open = div().id(("open-part", i)).when(r.duration > 0., |d| {
@@ -107,6 +132,7 @@ impl Clipper {
                             .text_color(rgb(MUTED)),
                     )
                 })
+                .when(missing, |d| d.child(relink()))
                 .when(r.duration >= 0.5, |d| {
                     d.child(
                         command(("last", i), "Last 30s", cx, move |app, cx| app.last_seconds(i, cx))
@@ -258,9 +284,9 @@ impl Clipper {
                     let items = &indices[range];
                     let keys = items
                         .iter()
-                        .map(|&i| {
+                        .filter_map(|&i| {
                             let r = &app.library.recordings[i];
-                            Poster::Recording(r.part.clone(), r.first)
+                            r.missing.is_none().then(|| Poster::Recording(r.part.clone(), r.first))
                         })
                         .collect::<Vec<_>>();
                     app.load_posters(keys, cx);

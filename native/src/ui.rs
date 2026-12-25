@@ -124,7 +124,7 @@ fn icon(path: &str, size: f32, ink: u32) -> Svg {
     svg().data(source.as_bytes()).size(px(size)).flex_none().text_color(rgb(ink))
 }
 
-fn command(
+pub(super) fn command(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     cx: &Context<Clipper>,
@@ -146,7 +146,7 @@ fn command(
         .on_click(cx.listener(move |app, _, _, cx| run(app, cx)))
 }
 
-fn primary(d: Stateful<Div>) -> Stateful<Div> {
+pub(super) fn primary(d: Stateful<Div>) -> Stateful<Div> {
     d.bg(rgb(GOLD)).text_color(rgb(BG)).font_weight(FontWeight::SEMIBOLD)
 }
 
@@ -1023,7 +1023,7 @@ impl Render for Clipper {
                     return;
                 }
                 if let [file] = files.paths() {
-                    app.drop_recording(file.clone(), cx);
+                    app.choose_video(file.clone(), None, cx);
                 } else {
                     app.notice = Notice::Message("Drop one MP4 or MKV at a time.".into());
                     cx.notify();

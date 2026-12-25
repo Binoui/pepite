@@ -347,3 +347,302 @@ fn end_to_end_import_sync_export_studio_render_and_handoff() {
 
 #[allow(dead_code)]
 fn _assert_map(_: Map<String, Value>) {}
+
+#[test]
+fn missing_import_stays_in_library_without_exposing_missing_media() {
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let stem = "2024-01-15_20-00-00_0123456789abcdef0123456789abcdef";
+    let folder = desk.imports.root.join(stem);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("metadata.json"), r#"{"label":"Raid night.mkv"}"#).unwrap();
+    let name = format!("{stem}.mp4");
+    let state = desk.state();
+    assert_eq!(state.sessions.len(), 1);
+    let row = &state.sessions[0];
+    assert_eq!(row.name, name);
+    assert_eq!(row.label.as_deref(), Some("Raid night.mkv"));
+    assert!(row.imported);
+    assert_eq!(row.size, 0);
+    assert!(desk.media_path(&name, 0).is_err());
+    assert!(desk.thumbnail_bytes(&name, 0).is_err());
+    assert!(desk.export(&name, 0, 0.0, 2.0, "test", "", Mode::Exact).is_err());
+    desk.remove_import(&name).unwrap();
+    assert!(!folder.exists());
+}
+
+fn remux(input: &Path, output: &Path, options: &[&str]) {
+    let result = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(input)
+        .args(["-c", "copy"])
+        .args(options)
+        .arg(output)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+}
+
+fn packet_hashes(path: &Path, stream: &str) -> Vec<String> {
+    let result = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", stream, "-show_data_hash", "sha256"])
+        .args(["-show_entries", "packet=data_hash", "-of", "json"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let info: Value = serde_json::from_slice(&result.stdout).unwrap();
+    info["packets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|packet| packet["data_hash"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn same_name_relink_preserves_sync_clips_and_project_across_restart_and_rotation() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let original = tmp.path().join("Raid night.mp4");
+    let other = desk.cfg.sessions.join("Raid night.mp4");
+    make_test_mp4(&original, 16);
+    remux(&original, &other, &["-metadata", "title=Another night"]);
+    let expected = fs::read(&original).unwrap();
+    let sibling = fs::read(&other).unwrap();
+    assert_ne!(expected, sibling);
+    let (a, b) = std::thread::scope(|s| {
+        let a = s.spawn(|| desk.import_video(&original).unwrap());
+        let b = desk.import_video(&other).unwrap();
+        (a.join().unwrap(), b)
+    });
+    assert_ne!(a, b);
+    let managed = desk.media_path(&a, 0).unwrap();
+    let folder = managed.parent().unwrap();
+    let log = repo_root().join("tests/fixtures/wow-v22.txt");
+    let preview = desk.preview_log(&a, &log).unwrap();
+    let ash = preview.anchors.iter().find(|c| c.text.contains("Ash")).unwrap();
+    desk.attach_log(&a, &fs::read(&log).unwrap(), &preview.sha256, ash.index, 2.5, "none").unwrap();
+    let meta = desk.export(&a, 0, 1.0, 11.0, "play", "", Mode::Exact).unwrap();
+    let file = meta["file"].as_str().unwrap();
+    let clip = desk.clip_path(file).unwrap();
+    let cuts = [Cut { file: file.into(), start: 0.0, end: 2.0 }];
+    let project = desk.save_montage(None, None, "Raid", "short", None, &cuts).unwrap();
+    let files = [
+        folder.join("sync.json"),
+        folder.join("metadata.json"),
+        clip.clone(),
+        clip.with_extension("json"),
+        clip.with_extension("pepite.json"),
+        desk.studio.root.join(&project.id).join("project.json"),
+    ];
+    let saved = files.each_ref().map(|f| fs::read(f).unwrap());
+
+    let moved = tmp.path().join("moved.mp4");
+    fs::rename(&original, &moved).unwrap();
+    assert_eq!(fs::read(&managed).unwrap(), expected);
+    fs::remove_file(&managed).unwrap();
+    drop(desk);
+
+    let desk = test_desk(tmp.path());
+    let state = desk.state();
+    assert_eq!(state.sessions.len(), 2);
+    assert!(state.sessions.iter().all(|row| row.label.as_deref() == Some("Raid night.mp4")));
+    let missing = state.sessions.iter().find(|row| row.name == a).unwrap();
+    assert_eq!(missing.missing, Some(pepite_core::core::imports::MissingMedia::ChecksumAvailable));
+    assert!(desk.relink_import(&a, &other).unwrap_err().to_string().contains("doesn't match"));
+    assert!(desk.relink_import(&b, &moved).is_err());
+    assert!(!managed.exists());
+    assert_eq!(fs::read(desk.media_path(&b, 0).unwrap()).unwrap(), sibling);
+    assert_eq!(files.each_ref().map(|f| fs::read(f).unwrap()), saved);
+
+    std::thread::scope(|s| {
+        let a1 = s.spawn(|| desk.relink_import(&a, &moved));
+        let a2 = desk.relink_import(&a, &moved);
+        assert_ne!(a1.join().unwrap().is_ok(), a2.is_ok());
+    });
+    assert_eq!(fs::read_dir(&desk.imports.root).unwrap().count(), 2);
+    assert_eq!(fs::read(&managed).unwrap(), expected);
+    drop(desk);
+
+    let desk = test_desk(tmp.path());
+    let state = desk.state();
+    assert!(state.sessions.iter().all(|row| row.missing.is_none()));
+    assert_eq!(state.projects[0].id, project.id);
+    assert_eq!(state.projects[0].clips, [file]);
+    assert_eq!(state.clips[0]["session"], a);
+    let again = desk.export(&a, 0, 1.0, 11.0, "again", "", Mode::Exact).unwrap();
+    assert_eq!(meta["events"][0]["who"], "Ash");
+    assert_eq!(again["events"], meta["events"]);
+
+    let disposable = desk.store.begin("wow").unwrap();
+    fs::write(disposable.path.join("index.m3u8"), "#EXTM3U\n#EXTINF:6,\nseg00000.m4s\n#EXT-X-ENDLIST\n")
+        .unwrap();
+    fs::write(disposable.path.join("init.mp4"), b"init").unwrap();
+    fs::write(disposable.path.join("seg00000.m4s"), b"data").unwrap();
+    desk.store.end();
+    assert_eq!(desk.store.prune(0), [disposable.name]);
+    assert_eq!(fs::read(&managed).unwrap(), expected);
+    desk.remove_import(&a).unwrap();
+    assert_eq!(fs::read(desk.media_path(&b, 0).unwrap()).unwrap(), sibling);
+    assert_eq!(fs::read(&moved).unwrap(), expected);
+    assert_eq!(fs::read(&other).unwrap(), sibling);
+    for (path, data) in files.iter().zip(saved).skip(2) {
+        assert_eq!(fs::read(path).unwrap(), data);
+    }
+}
+
+#[test]
+fn mkv_import_and_relink_preserve_packets_for_audio_and_silent_sources() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let video = tmp.path().join("source.mp4");
+    make_test_mp4(&video, 2);
+    for audio in [false, true] {
+        let mkv = tmp.path().join(if audio { "Arena.MKV" } else { "Silent.mkv" });
+        remux(&video, &mkv, if audio { &[] } else { &["-an"] });
+        let before = fs::read(&mkv).unwrap();
+        let name = desk.import_video(&mkv).unwrap();
+        let path = desk.media_path(&name, 0).unwrap();
+        // A user may rename the managed file in place, then relink from it.
+        let moved = path.with_file_name("Moved.mp4");
+        fs::rename(&path, &moved).unwrap();
+        desk.relink_import(&name, &mkv).unwrap();
+        for stream in ["a", "v"] {
+            let packets = packet_hashes(&mkv, stream);
+            assert_eq!(packets.is_empty(), stream == "a" && !audio);
+            assert_eq!(packet_hashes(&moved, stream), packets);
+            assert_eq!(packet_hashes(&path, stream), packets);
+        }
+        fs::remove_file(&path).unwrap();
+        desk.relink_import(&name, &moved).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), fs::read(&moved).unwrap());
+        assert!(!path.with_file_name("source.mkv").exists());
+        assert!(!desk.thumbnail_bytes(&name, 0).unwrap().is_empty());
+        desk.remove_import(&name).unwrap();
+        assert_eq!(fs::read(mkv).unwrap(), before);
+        assert!(moved.is_file(), "Remove deleted the file selected for Relink");
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        assert!(desk.imports.sessions().is_empty());
+    }
+}
+
+#[test]
+fn unsupported_tracks_and_invalid_inputs_leave_no_staged_imports() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let video = tmp.path().join("source.mp4");
+    make_test_mp4(&video, 1);
+    let cases: &[&[&str]] = &[
+        &["-c:v", "mpeg4"],
+        &["-c:a", "mp3"],
+        &["-map", "0", "-map", "0:a"],
+        &["-map", "0", "-map", "0:v"],
+        &["-vn"],
+    ];
+    for (i, options) in cases.iter().enumerate() {
+        let bad = tmp.path().join(format!("unsupported-{i}.mkv"));
+        remux(&video, &bad, options);
+        let err = desk.import_video(&bad).unwrap_err().to_string();
+        assert!(err.contains("H.264") && err.contains("AAC"), "{err}");
+        assert!(bad.is_file());
+    }
+    assert!(desk.imports.add_bytes("broken.mp4", b"not a video").is_err());
+    assert!(desk.imports.add_bytes("wrong.mkv", &fs::read(&video).unwrap()).is_err());
+    assert!(desk.imports.add_bytes("../video.mp4", b"data").is_err());
+    assert_eq!(fs::read_dir(&desk.imports.root).unwrap().count(), 0);
+}
+
+#[test]
+fn rotation_warning_recognizes_timestamped_sources_and_session_contents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let folder = desk.cfg.sessions.join("2024-01-15_20-00-00");
+    fs::create_dir(&folder).unwrap();
+    for (file, risk) in [
+        (desk.cfg.sessions.join("2024-01-15_20-00-00.mp4"), true),
+        (folder.join("source.mkv"), true),
+        (desk.cfg.sessions.join("Raid night.mp4"), false),
+        (tmp.path().join("2024-01-15_20-00-00.mp4"), false),
+    ] {
+        fs::write(&file, b"recording").unwrap();
+        assert_eq!(desk.in_recorder_session(&file), risk);
+    }
+}
+
+#[test]
+fn legacy_relink_checks_the_saved_sync_before_publishing() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let original = tmp.path().join("old.mp4");
+    let short = tmp.path().join("short.mp4");
+    make_test_mp4(&original, 12);
+    make_test_mp4(&short, 1);
+    let name = desk.import_video(&original).unwrap();
+    let path = desk.media_path(&name, 0).unwrap();
+    let log = repo_root().join("tests/fixtures/wow-v22.txt");
+    let preview = desk.preview_log(&name, &log).unwrap();
+    desk.attach_log(&name, &fs::read(log).unwrap(), &preview.sha256, 0, 2.5, "none").unwrap();
+    let sync_path = path.with_file_name("sync.json");
+    let sync = fs::read(&sync_path).unwrap();
+    fs::write(path.with_file_name("metadata.json"), r#"{"label":"old.mp4"}"#).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert_eq!(desk.state().sessions[0].missing, Some(pepite_core::core::imports::MissingMedia::Legacy));
+    assert!(desk.relink_import(&name, &short).unwrap_err().to_string().contains("sync"));
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(&desk.imports.root).unwrap().count(), 1);
+    assert_eq!(fs::read(&sync_path).unwrap(), sync);
+    desk.relink_import(&name, &original).unwrap();
+    let recording = desk.imports.get(&name).unwrap();
+    assert_eq!(recording.label, "old.mp4");
+    assert_eq!(recording.sync_info().unwrap().video_t, 2.5);
+    assert_eq!(fs::read(sync_path).unwrap(), sync);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_imports_are_never_relink_or_removal_targets() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let stem = "2024-01-15_20-00-00_0123456789abcdef0123456789abcdef";
+    let name = format!("{stem}.mp4");
+    let dir = desk.imports.root.join(stem);
+    fs::create_dir_all(&dir).unwrap();
+    let metadata = dir.join("metadata.json");
+    fs::write(&metadata, r#"{"label":"old.mp4"}"#).unwrap();
+    let video = dir.join("video.mp4");
+    let source = tmp.path().join("source.mp4");
+    fs::write(&source, b"original").unwrap();
+    for target in [&source, &tmp.path().join("missing")] {
+        symlink(target, &video).unwrap();
+        assert!(desk.imports.sessions().is_empty());
+        assert!(desk.relink_import(&name, &source).is_err());
+        assert!(desk.remove_import(&name).is_err());
+        assert!(video.is_symlink());
+        fs::remove_file(&video).unwrap();
+    }
+    for path in [&metadata, &dir, &desk.imports.root] {
+        let saved = tmp.path().join("elsewhere");
+        fs::rename(path, &saved).unwrap();
+        symlink(&saved, path).unwrap();
+        assert!(desk.imports.sessions().is_empty());
+        assert!(desk.relink_import(&name, &source).is_err());
+        assert!(desk.remove_import(&name).is_err());
+        fs::remove_file(path).unwrap();
+        fs::rename(&saved, path).unwrap();
+    }
+    assert_eq!(fs::read(source).unwrap(), b"original");
+}

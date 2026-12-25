@@ -10,6 +10,7 @@ pub use pepite_core::core::{
     ffmpeg::Mode,
     games::wow::sync::SyncInfo,
     handoff::{HistoryEntry, PreparedPrompt},
+    imports::MissingMedia,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -174,6 +175,7 @@ pub struct Recording {
     pub duration: f64,
     pub live: bool,
     pub imported: bool,
+    pub missing: Option<MissingMedia>,
     pub sync: Option<SyncInfo>,
     pub kept: bool,
     pub first: usize,
@@ -362,7 +364,7 @@ impl Desk {
                 format!("{}   {}:{}:{}", &name[..10], &name[11..13], &name[14..16], &name[17..19])
             });
             for row in session.parts.into_iter().rev() {
-                if row.part.duration <= 0. && !row.part.live {
+                if row.part.duration <= 0. && !row.part.live && session.missing.is_none() {
                     continue;
                 }
                 recordings.push(Recording {
@@ -374,6 +376,7 @@ impl Desk {
                     duration: row.part.duration,
                     live: row.part.live,
                     imported: session.imported,
+                    missing: session.missing,
                     sync: session.sync.clone(),
                     kept: session.kept,
                     first: row.part.first,

@@ -15,6 +15,15 @@ fn open_file(path: &Path) -> Result<File> {
 }
 
 impl Desk {
+    pub(crate) fn in_recorder_session(&self, path: &Path) -> bool {
+        self.inner.in_recorder_session(path)
+    }
+
+    pub(crate) fn relink_import(&self, part: Part, path: &Path) -> Result<Part> {
+        self.inner.relink_import(part.name(), path)?;
+        Ok(part)
+    }
+
     pub(crate) fn import_video(&self, path: &Path) -> Result<Part> {
         let name = self.inner.import_video(path)?;
         ensure!(session_name(&name) && name.ends_with(".mp4"), "Invalid recording name.");

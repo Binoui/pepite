@@ -2,14 +2,15 @@ use super::{
     clock::Clock,
     ffmpeg,
     games::wow::sync::{AnchorChoice, Pair, Snapshot, SyncInfo},
-    hash::sha256_hex,
+    hash::{hex_lower, sha256_hex},
     store::{FILE_STEP, Footage, Part, StoreSession},
     time_util::format_now_local_session_stamp,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -43,7 +44,7 @@ fn is_regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
 }
 
-fn check_recording(source: &Path, options: &[&str]) -> Result<()> {
+fn check_recording(source: &Path, options: &[&str]) -> Result<f64> {
     let output = Command::new("ffprobe")
         .args(["-v", "error"])
         .args(options)
@@ -93,7 +94,7 @@ fn check_recording(source: &Path, options: &[&str]) -> Result<()> {
     if attached != 0 || width <= 0 || height <= 0 {
         bail!("Cannot read the video track.");
     }
-    Ok(())
+    Ok(duration)
 }
 
 #[cfg(unix)]
@@ -139,12 +140,59 @@ impl FileLock {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MissingMedia {
+    ChecksumAvailable,
+    Legacy,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Metadata {
+    label: String,
+    source_sha256: Option<String>,
+    video_sha256: Option<String>,
+}
+
+struct StagedRecording {
+    folder: tempfile::TempDir,
+    label: String,
+    source_sha256: String,
+    duration: f64,
+}
+
+impl StagedRecording {
+    fn video(&self) -> PathBuf {
+        self.folder.path().join("video.mp4")
+    }
+}
+
+// Hash the bytes being copied so a large original only needs to be read once.
+fn copy_hashed(mut input: impl Read, mut output: impl Write) -> io::Result<(u64, String)> {
+    let mut hash = Sha256::new();
+    let mut buf = vec![0; 128 * 1024];
+    let mut copied = 0;
+    loop {
+        let n = match input.read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if n == 0 {
+            return Ok((copied, hex_lower(&hash.finalize())));
+        }
+        output.write_all(&buf[..n])?;
+        hash.update(&buf[..n]);
+        copied += n as u64;
+    }
+}
+
 #[derive(Clone)]
 pub struct ImportedRecording {
     pub folder: PathBuf,
     pub name: String,
     pub path: PathBuf,
     pub label: String,
+    pub missing: Option<MissingMedia>,
+    duration: f64,
     pub sync_path: PathBuf,
     pub pair: Option<Arc<Pair>>,
     pub sync_error: String,
@@ -152,16 +200,40 @@ pub struct ImportedRecording {
 }
 
 impl ImportedRecording {
-    fn load(folder: PathBuf, label: String, thumb_slots: Arc<[Mutex<()>; 3]>) -> Self {
+    fn load(folder: PathBuf, metadata: Metadata, thumb_slots: Arc<[Mutex<()>; 3]>) -> Result<Self> {
         let name = format!("{}.mp4", folder.file_name().unwrap_or_default().to_string_lossy());
         let path = folder.join("video.mp4");
         let sync_path = folder.join("sync.json");
-        let duration = ffmpeg::duration(&path).unwrap_or(0.0);
-        let (pair, sync_error) = match load_sync(&sync_path, duration) {
-            Ok(p) => (p.map(Arc::new), String::new()),
-            Err(msg) => (None, msg),
+        let missing = match fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => None,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(if metadata.source_sha256.is_some() {
+                MissingMedia::ChecksumAvailable
+            } else {
+                MissingMedia::Legacy
+            }),
+            _ => bail!("no such import"),
         };
-        Self { folder, name, path, label, sync_path, pair, sync_error, thumb_slots }
+        let (duration, pair, sync_error) = if missing.is_some() {
+            (0.0, None, String::new())
+        } else {
+            let duration = ffmpeg::duration(&path).unwrap_or(0.0);
+            match load_sync(&sync_path, duration) {
+                Ok(p) => (duration, p.map(Arc::new), String::new()),
+                Err(msg) => (duration, None, msg),
+            }
+        };
+        Ok(Self {
+            folder,
+            name,
+            path,
+            label: metadata.label,
+            missing,
+            duration,
+            sync_path,
+            pair,
+            sync_error,
+            thumb_slots,
+        })
     }
 
     pub fn game(&self) -> String {
@@ -177,14 +249,7 @@ impl ImportedRecording {
     }
 
     pub fn parts(&self) -> Vec<Part> {
-        vec![Part {
-            index: 0,
-            first: 0,
-            end: 0,
-            offset: 0.0,
-            duration: ffmpeg::duration(&self.path).unwrap_or(0.0),
-            live: false,
-        }]
+        vec![Part { index: 0, first: 0, end: 0, offset: 0.0, duration: self.duration, live: false }]
     }
 
     pub fn part(&self, index: usize) -> Result<Part> {
@@ -201,9 +266,11 @@ impl ImportedRecording {
         if is_symlink(&out) {
             bail!("no such thumbnail");
         }
-        if !out.is_file() {
+        let video_time = self.path.metadata()?.modified()?;
+        let fresh = || out.metadata().and_then(|m| m.modified()).is_ok_and(|t| t >= video_time);
+        if !fresh() {
             let _guard = self.thumb_slots[n % self.thumb_slots.len()].lock().unwrap();
-            if !out.is_file() {
+            if !fresh() {
                 let tmp = tempfile::Builder::new().prefix(".thumb-").tempdir_in(&self.folder)?;
                 let still = tmp.path().join("still.jpg");
                 let mut source = vec!["-ss".to_owned(), format!("{:.3}", n as f64 * FILE_STEP)];
@@ -270,31 +337,23 @@ impl Imports {
     }
 
     pub fn add_from_path(&self, source_path: &Path) -> Result<ImportedRecording> {
-        ensure!(source_path.is_file(), "Choose a regular file.");
-        let label = source_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .context("Choose a video with a UTF-8 filename.")?;
-        let size = fs::metadata(source_path)?.len();
-        ensure!(size > 0, "The selected file is empty.");
-        self.stage_import(label, size, |dest| {
-            fs::copy(source_path, dest).context("Cannot copy the selected recording.")?;
-            Ok(())
-        })
+        self.publish(self.stage_path(source_path)?)
     }
 
     pub fn add_bytes(&self, label: &str, bytes: &[u8]) -> Result<ImportedRecording> {
-        ensure!(!bytes.is_empty(), "The selected file is empty.");
-        self.stage_import(label, bytes.len() as u64, |dest| {
-            fs::write(dest, bytes)?;
-            Ok(())
-        })
+        self.publish(self.stage(label, bytes.len() as u64, bytes)?)
     }
 
-    fn stage_import<F>(&self, label: &str, size: u64, write_source: F) -> Result<ImportedRecording>
-    where
-        F: FnOnce(&Path) -> Result<()>,
-    {
+    fn stage_path(&self, path: &Path) -> Result<StagedRecording> {
+        ensure!(path.is_file(), "Choose a regular file.");
+        let label =
+            path.file_name().and_then(|n| n.to_str()).context("Choose a video with a UTF-8 filename.")?;
+        let file = File::open(path).context("Cannot open the selected recording.")?;
+        self.stage(label, file.metadata()?.len(), file)
+    }
+
+    fn stage(&self, label: &str, size: u64, input: impl Read) -> Result<StagedRecording> {
+        ensure!(size > 0, "The selected file is empty.");
         let lower = label.to_lowercase();
         if label.chars().any(|c| c == '/' || c == '\\' || (c as u32) < 32)
             || (!lower.ends_with(".mp4") && !lower.ends_with(".mkv"))
@@ -317,7 +376,9 @@ impl Imports {
         let staging = staging_dir.path();
         let video = staging.join("video.mp4");
         let source = if remux { staging.join("source.mkv") } else { video.clone() };
-        write_source(&source)?;
+        let (copied, source_sha256) = copy_hashed(input.take(size.saturating_add(1)), File::create(&source)?)
+            .context("Cannot copy the selected recording.")?;
+        ensure!(copied == size, "The recording changed while copying. Wait for it to finish and try again.");
         if remux {
             check_recording(&source, MKV_INPUT)?;
             let status = Command::new("ffmpeg")
@@ -333,39 +394,81 @@ impl Imports {
             if !status.success() {
                 bail!("Cannot remux this MKV recording to MP4.");
             }
-            let _ = fs::remove_file(&source);
+            fs::remove_file(&source)?;
         }
-        check_recording(&video, ffmpeg::MP4_INPUT)?;
-        fs::write(staging.join("metadata.json"), serde_json::to_string(&json!({"label": label}))?)?;
+        let duration = check_recording(&video, ffmpeg::MP4_INPUT)?;
+        Ok(StagedRecording { folder: staging_dir, label: label.to_owned(), source_sha256, duration })
+    }
+
+    fn publish(&self, staged: StagedRecording) -> Result<ImportedRecording> {
+        // A moved managed MP4 can also restore an import made from MKV.
+        let video_sha256 = if staged.label.to_ascii_lowercase().ends_with(".mkv") {
+            Some(copy_hashed(File::open(staged.video())?, io::sink())?.1)
+        } else {
+            None
+        };
+        let metadata =
+            Metadata { label: staged.label, source_sha256: Some(staged.source_sha256), video_sha256 };
+        fs::write(staged.folder.path().join("metadata.json"), serde_json::to_vec(&metadata)?)?;
         let folder =
             self.root.join(format!("{}_{}", format_now_local_session_stamp(), Uuid::new_v4().simple()));
-        let kept_staging = staging_dir.keep();
+        let kept_staging = staged.folder.keep();
         if let Err(e) = fs::rename(&kept_staging, &folder) {
             let _ = fs::remove_dir_all(&kept_staging);
             return Err(e.into());
         }
-        Ok(ImportedRecording::load(folder, label.to_owned(), Arc::clone(&self.thumb_slots)))
+        ffmpeg::remember_duration(&folder.join("video.mp4"), staged.duration);
+        ImportedRecording::load(folder, metadata, Arc::clone(&self.thumb_slots))
     }
 
-    pub fn get(&self, name: &str) -> Result<ImportedRecording> {
+    fn metadata(&self, name: &str) -> Result<(PathBuf, Metadata)> {
         if !is_import_name(name) || is_symlink(&self.root) {
             bail!("no such import");
         }
         let stem = name.strip_suffix(".mp4").unwrap_or(name);
         let folder = self.root.join(stem);
-        let video = folder.join("video.mp4");
         let meta = folder.join("metadata.json");
-        if is_symlink(&folder) || !is_regular_file(&video) || !is_regular_file(&meta) {
+        if is_symlink(&folder) || !is_regular_file(&meta) {
             bail!("no such import");
         }
-        let raw = fs::read_to_string(&meta).map_err(|_| anyhow::anyhow!("no such import"))?;
-        let data: Value = serde_json::from_str(&raw).map_err(|_| anyhow::anyhow!("no such import"))?;
-        let label = data
-            .get("label")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!("no such import"))?
-            .to_owned();
-        Ok(ImportedRecording::load(folder, label, Arc::clone(&self.thumb_slots)))
+        let metadata = serde_json::from_slice(&fs::read(meta)?).context("Cannot read recording metadata.")?;
+        Ok((folder, metadata))
+    }
+
+    fn lookup(&self, name: &str) -> Result<ImportedRecording> {
+        let (folder, metadata) = self.metadata(name)?;
+        ImportedRecording::load(folder, metadata, Arc::clone(&self.thumb_slots))
+    }
+
+    pub fn get(&self, name: &str) -> Result<ImportedRecording> {
+        let recording = self.lookup(name)?;
+        ensure!(recording.missing.is_none(), "Recording missing. Choose Relink in Library → Recordings.");
+        Ok(recording)
+    }
+
+    pub fn relink(&self, name: &str, path: &Path) -> Result<()> {
+        let recording = self.lookup(name)?;
+        ensure!(recording.missing.is_some(), "The recording is already available.");
+        let staged = self.stage_path(path)?;
+        let _lock = FileLock::lock_exclusive(&recording.folder.join("metadata.json"))?;
+        let (folder, metadata) = self.metadata(name)?;
+        if let Some(expected) = &metadata.source_sha256 {
+            ensure!(
+                expected == &staged.source_sha256
+                    || metadata.video_sha256.as_ref() == Some(&staged.source_sha256),
+                "This file doesn't match the recording. Choose the original file or the missing MP4."
+            );
+        }
+        load_sync(&folder.join("sync.json"), staged.duration).map_err(|_| {
+            anyhow::anyhow!("Cannot restore the saved WoW sync. Check the recording and saved log.")
+        })?;
+        // A concurrent relink or a manual restore must never be overwritten.
+        let video = folder.join("video.mp4");
+        tempfile::TempPath::try_from_path(staged.video())?
+            .persist_noclobber(&video)
+            .context("Cannot restore the local copy. Refresh Recordings and try again.")?;
+        ffmpeg::remember_duration(&video, staged.duration);
+        Ok(())
     }
 
     pub fn sessions(&self) -> Vec<ImportedRecording> {
@@ -376,7 +479,7 @@ impl Imports {
         let mut out = Vec::new();
         for entry in entries.flatten() {
             let name = format!("{}.mp4", entry.file_name().to_string_lossy());
-            if let Ok(rec) = self.get(&name) {
+            if let Ok(rec) = self.lookup(&name) {
                 out.push(rec);
             }
         }
@@ -485,10 +588,38 @@ impl Imports {
     }
 
     pub fn remove(&self, name: &str) -> Result<()> {
-        let rec = self.get(name)?;
-        let _lock = FileLock::lock_exclusive(&rec.folder.join("metadata.json"))?;
-        let rec = self.get(name)?;
-        fs::remove_dir_all(&rec.folder)?;
+        let rec = self.lookup(name)?;
+        let metadata = rec.folder.join("metadata.json");
+        let _lock = FileLock::lock_exclusive(&metadata)?;
+        let rec = self.lookup(name)?;
+        // A renamed recording used for Relink may still be beside video.mp4.
+        // Remove only the local copy, its generated thumbnails and its metadata.
+        for entry in fs::read_dir(&rec.folder)? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.strip_suffix(".jpg"))
+                .is_some_and(|n| n.len() >= 5 && n.bytes().all(|b| b.is_ascii_digit()))
+                && entry.file_type()?.is_file()
+            {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        if rec.missing.is_none() {
+            fs::remove_file(rec.path)?;
+        }
+        if let Err(e) = fs::remove_file(rec.sync_path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+        fs::remove_file(metadata)?;
+        if let Err(e) = fs::remove_dir(rec.folder)
+            && e.kind() != io::ErrorKind::DirectoryNotEmpty
+        {
+            return Err(e.into());
+        }
         Ok(())
     }
 }
@@ -613,6 +744,22 @@ impl Session {
         match self {
             Self::Store(_) => None,
             Self::Import(s) => s.pair.as_deref(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changing_file_size_aborts_and_cleans_up_the_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let imports = Imports::new(tmp.path().join(".imports"));
+        for bytes in [b"ab".as_slice(), b"abcd"] {
+            let err = imports.stage("game.mp4", 3, bytes).err().unwrap();
+            assert!(err.to_string().contains("changed while copying"));
+            assert_eq!(fs::read_dir(&imports.root).unwrap().count(), 0);
         }
     }
 }

@@ -249,12 +249,12 @@ impl Clipper {
                         let items = &indices[j * cols..((j + 1) * cols).min(indices.len())];
                         let keys = items
                             .iter()
-                            .map(|&i| {
+                            .filter_map(|&i| {
                                 if saved {
-                                    Poster::Clip(app.library.clips[i].file.clone())
+                                    Some(Poster::Clip(app.library.clips[i].file.clone()))
                                 } else {
                                     let r = &app.library.recordings[i];
-                                    Poster::Recording(r.part.clone(), r.first)
+                                    r.missing.is_none().then(|| Poster::Recording(r.part.clone(), r.first))
                                 }
                             })
                             .collect::<Vec<_>>();
