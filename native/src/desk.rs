@@ -177,6 +177,7 @@ pub struct Recording {
     pub imported: bool,
     pub missing: Option<MissingMedia>,
     pub sync: Option<SyncInfo>,
+    pub sync_error: String,
     pub kept: bool,
     pub first: usize,
 }
@@ -410,6 +411,7 @@ impl Desk {
                     imported: session.imported,
                     missing: session.missing,
                     sync: session.sync.clone(),
+                    sync_error: session.sync_error.clone(),
                     kept: session.kept,
                     first: row.part.first,
                 });

@@ -571,6 +571,71 @@ fn legacy_relink_checks_the_saved_sync_before_publishing() {
     assert_eq!(fs::read(sync_path).unwrap(), sync);
 }
 
+#[test]
+fn wow_sync_rejects_stale_edits_and_reopens_the_adjusted_timeline() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let source = tmp.path().join("raid.mp4");
+    make_test_mp4(&source, 16);
+    let name = desk.import_video(&source).unwrap();
+    let path = desk.media_path(&name, 0).unwrap().with_file_name("sync.json");
+    let log = repo_root().join("tests/fixtures/wow-v22.txt");
+    let preview = desk.preview_log(&name, &log).unwrap();
+    let raw = fs::read(log).unwrap();
+    desk.attach_log(&name, &raw, &preview.sha256, 0, 2.0, "none").unwrap();
+    let old = desk.state().sessions[0].sync.as_ref().unwrap().revision.clone();
+    desk.adjust_log(&name, &old, 2.5).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("Player-1-") && !saved.contains("PARTY_KILL"));
+    assert!(desk.detach_log(&name, &old).is_err());
+    assert!(desk.adjust_log(&name, &old, 3.0).is_err());
+    assert!(desk.attach_log(&name, &raw, &preview.sha256, 0, 3.0, "none").is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    drop(desk);
+
+    let reopened = test_desk(tmp.path());
+    let timeline = reopened.timeline(&name, 0).unwrap();
+    let times: Vec<_> = timeline.moments.iter().map(|m| m.t).collect();
+    assert_eq!(times, [2.5, 8.5, 15.5]);
+    let state = reopened.state();
+    let sync = state.sessions[0].sync.as_ref().unwrap();
+    assert_eq!(sync.video_t, 2.5);
+    reopened.detach_log(&name, &sync.revision).unwrap();
+    assert!(!path.exists());
+    assert!(reopened.timeline(&name, 0).unwrap().moments.is_empty());
+}
+
+#[test]
+fn damaged_wow_sync_allows_manual_export_and_repair() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let source = tmp.path().join("raid.mp4");
+    make_test_mp4(&source, 16);
+    let name = desk.import_video(&source).unwrap();
+    let path = desk.media_path(&name, 0).unwrap().with_file_name("sync.json");
+    fs::write(&path, b"{bad").unwrap();
+    let state = desk.state();
+    assert!(state.sessions[0].sync.is_none());
+    assert!(state.sessions[0].sync_error.contains("Choose the log again"));
+    let clip = desk.export(&name, 0, 1.0, 4.0, "manual", "", Mode::Exact).unwrap();
+    assert_eq!(clip["events"], json!([]));
+    let video = desk.clip_path(clip["file"].as_str().unwrap()).unwrap();
+    assert!(!video.with_extension("pepite.json").exists());
+    assert_eq!(fs::read(&path).unwrap(), b"{bad");
+
+    let log = repo_root().join("tests/fixtures/wow-v22.txt");
+    let preview = desk.preview_log(&name, &log).unwrap();
+    desk.attach_log(&name, &fs::read(log).unwrap(), &preview.sha256, 0, 2.5, "none").unwrap();
+    assert!(desk.state().sessions[0].sync_error.is_empty());
+    assert_eq!(desk.timeline(&name, 0).unwrap().moments.len(), 3);
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_imports_are_never_relink_or_removal_targets() {

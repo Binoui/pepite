@@ -118,10 +118,15 @@ Your original and any clips you exported stay intact. Even timestamped MP4s in
 1. Open the imported recording in **Clip** and pause on a kill or moment you recognize.
 2. Choose **Sync WoW log** (**Ctrl+G**) and pick a `.txt` combat log (up to 64 MiB).
 3. Click **Match** beside the matching event.
-4. To fine-tune a synced log later, pause on the matching frame and click **Align to frame**
-   at the bottom of **Moments**, or click **Detach** to remove the log and trim by hand.
+4. Check another event near the end of the video. If every marker is early or late by
+   the same amount, pause on the **original** event and click **Align to frame** at the
+   bottom of **Moments**. Use **Detach** to choose a different event or trim by hand.
 
-Pépite keeps parsed events with its local copy and omits party rosters and raw log lines.
+One match shifts all events together. It cannot correct drift or a gap in the video.
+Pépite keeps parsed events, including player names, with its local copy. It omits party
+rosters and raw log lines. See [WoW sync checks](docs/wow-sync.md) for tested formats,
+recovery steps and how to verify the timing of an export.
+
 To test with synthetic data on any recording at least 16 seconds long, use
 [tests/fixtures/wow-v22.txt](tests/fixtures/wow-v22.txt) and match Ash at 2.5 seconds.
 

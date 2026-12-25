@@ -19,6 +19,24 @@ use uuid::Uuid;
 pub const MKV_INPUT: &[&str] = &["-protocol_whitelist", "file", "-f", "matroska"];
 pub const MAX_LOG_BYTES: usize = 64 << 20;
 
+pub fn read_log(path: &Path) -> Result<Vec<u8>> {
+    ensure!(
+        path.extension().is_some_and(|s| s.eq_ignore_ascii_case("txt")),
+        "Choose a WoW combat log (.txt)."
+    );
+    ensure!(path.is_file(), "Cannot find that combat log. Choose the file again.");
+    let file =
+        File::open(path).context("Cannot open the combat log. Check its permissions and try again.")?;
+    let len = file.metadata()?.len();
+    ensure!(len <= MAX_LOG_BYTES as u64, "Choose a WoW combat log up to 64 MiB.");
+    // A live log can grow even while we read it.
+    let mut raw = Vec::with_capacity(len as usize + 1);
+    file.take(MAX_LOG_BYTES as u64 + 1).read_to_end(&mut raw)?;
+    ensure!(!raw.is_empty(), "The selected file is empty.");
+    ensure!(raw.len() <= MAX_LOG_BYTES, "Choose a WoW combat log up to 64 MiB.");
+    Ok(raw)
+}
+
 pub fn is_import_name(name: &str) -> bool {
     let Some((stamp, rest)) = name.split_at_checked(19) else { return false };
     let valid_stamp = stamp
@@ -533,17 +551,7 @@ impl Imports {
     }
 
     pub fn preview_log(&self, name: &str, log_path: &Path) -> Result<LogPreview> {
-        let _ = self.get(name)?;
-        ensure!(
-            log_path.extension().is_some_and(|s| s.eq_ignore_ascii_case("txt")),
-            "Choose a WoW combat log (.txt)."
-        );
-        ensure!(log_path.is_file(), "Choose a regular file.");
-        let len = fs::metadata(log_path)?.len();
-        ensure!(len > 0, "The selected file is empty.");
-        ensure!(len as usize <= MAX_LOG_BYTES, "Choose a WoW combat log up to 64 MiB.");
-        let raw = fs::read(log_path)?;
-        self.preview_log_bytes(name, &raw)
+        self.preview_log_bytes(name, &read_log(log_path)?)
     }
 
     pub fn preview_log_bytes(&self, name: &str, raw: &[u8]) -> Result<LogPreview> {

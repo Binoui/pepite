@@ -4,7 +4,7 @@ use crate::{
     ui::{self, GOLD, HOVER, LINE, PANEL, row},
 };
 use gpui::{prelude::*, *};
-use std::{fs::File, path::PathBuf};
+use std::path::PathBuf;
 
 #[derive(serde::Deserialize)]
 pub(super) struct Anchor {
@@ -15,7 +15,7 @@ pub(super) struct Anchor {
 
 pub(super) struct CombatLog {
     pub part: Part,
-    pub file: File,
+    pub path: PathBuf,
     pub sha256: String,
     pub anchors: Vec<Anchor>,
 }
