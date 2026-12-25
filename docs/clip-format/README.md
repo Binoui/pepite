@@ -29,6 +29,15 @@ of each timestamp. Open the video there to check the cut.
 
 ## Refresh an earlier clip
 
+The inbox file `duel.json` lists moments and tags from the marked range
+`[start, end)`. An event on a shared cut belongs to the second clip. Its
+`t` is measured from MP4 time zero, including any Fast copy offset. The
+gameplay companion `duel.pepite.json` covers the whole saved video, including
+extra footage before or after the marks.
+
+Run `pepite retag` to fill in missing inbox event lists. It leaves existing
+lists unchanged.
+
 Run `pepite retag --gameplay` after a UI reload or logout to include newly
 saved addon events. It also creates missing companions for older clips.
 Keep the recording, the original inbox JSON and the matching combat log.

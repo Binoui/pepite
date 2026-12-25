@@ -7,7 +7,7 @@ use super::{
 use crate::core::{
     clock::Clock,
     hash::blake2s_hex,
-    time_util::{local_year, local_ymdhms_to_epoch, parse_wow_logfile_stamp, round_n},
+    time_util::{event_time, local_year, local_ymdhms_to_epoch, parse_wow_logfile_stamp, round_n},
 };
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -130,16 +130,26 @@ pub fn visits<T: LogSource>(logs: &[&T]) -> Vec<(f64, f64, String, String)> {
     spans
 }
 
-pub fn build_location<T: LogSource>(logs: &[&T], w: &Window) -> Vec<Map<String, Value>> {
+fn build_location<T: LogSource>(
+    logs: &[&T],
+    w: &Window,
+    entries: &mut Vec<Moment>,
+) -> Vec<Map<String, Value>> {
     let mut out = Vec::new();
     for (a, b, name, inst) in visits(logs) {
         if let Some((ca, cb)) = w.clip(a, b)
             && cb - ca >= 3.0
         {
+            let kind = kind_of(&inst, &name);
+            // A zone already active when recording began is context. Keep the
+            // original entry time so clipping a span at a split cannot move it.
+            if kind != "world" && round_n(a - w.clock.start, 6) > 0.0 {
+                entries.push(Moment { at: a, kind: "zone".into(), who: Some(name.clone()), spell: None });
+            }
             let mut m = Map::new();
             m.insert("a".into(), json!(ca));
             m.insert("b".into(), json!(cb));
-            m.insert("kind".into(), json!(kind_of(&inst, &name)));
+            m.insert("kind".into(), json!(kind));
             m.insert("label".into(), json!(name));
             out.push(m);
         }
@@ -259,27 +269,22 @@ pub fn build_heat<T: LogSource>(logs: &[&T], w: &Window) -> (Vec<i64>, Vec<i64>)
     (out, taken)
 }
 
-pub fn build_moments<T: LogSource>(
-    logs: &[&T],
-    w: &Window,
-    location: &[Map<String, Value>],
-    fights: &[Map<String, Value>],
-) -> Vec<Map<String, Value>> {
-    let mut all_moments: Vec<&Moment> = logs.iter().flat_map(|lg| lg.moments()).collect();
+fn build_moments<T: LogSource>(logs: &[&T], w: &Window, entries: &[Moment]) -> Vec<Map<String, Value>> {
+    let mut all_moments: Vec<&Moment> = logs.iter().flat_map(|lg| lg.moments()).chain(entries).collect();
     all_moments.sort_by(|a, b| a.at.total_cmp(&b.at));
 
     let mut out: Vec<Map<String, Value>> = Vec::new();
     let mut streak = 0usize;
     let mut last_kill: Option<f64> = None;
     for e in all_moments {
+        let at = w.clock.of_wall(e.at);
         if e.kind == "kill" {
-            let kill = w.clock.of_wall(e.at);
-            streak = if last_kill.is_some_and(|prev| kill - prev <= MULTI_GAP) { streak + 1 } else { 1 };
-            last_kill = Some(kill);
+            streak = if last_kill.is_some_and(|prev| at - prev <= MULTI_GAP) { streak + 1 } else { 1 };
+            last_kill = Some(at);
         }
-        if e.at >= w.t0 && e.at <= w.t1 {
+        if let Some(t) = event_time(at, 0.0, w.dur) {
             let mut m = Map::new();
-            m.insert("t".into(), json!(w.rel(e.at, 0.0)));
+            m.insert("t".into(), json!(t));
             m.insert("kind".into(), json!(e.kind));
             if let Some(who) = &e.who {
                 m.insert("who".into(), json!(who));
@@ -294,54 +299,30 @@ pub fn build_moments<T: LogSource>(
         }
     }
 
-    let mut crits: Vec<&(f64, i64, String)> =
-        logs.iter().flat_map(|lg| lg.crits()).filter(|c| c.0 >= w.t0 && c.0 <= w.t1).collect();
-    crits.sort_by(|a, b| b.1.cmp(&a.1));
+    // Rank the whole source part before applying the user's cut.
+    let mut crits: Vec<_> = logs
+        .iter()
+        .flat_map(|lg| lg.crits())
+        .filter_map(|(at, amount, spell)| {
+            let t = event_time(w.clock.of_wall(*at), 0.0, w.dur)?;
+            Some((t, *amount, spell.as_str()))
+        })
+        .collect();
+    crits.sort_by_key(|&(_, amount, _)| std::cmp::Reverse(amount));
     if crits.len() >= 20 {
         let take = ((crits.len() as f64 * BIG_SHARE) as usize).max(1);
         let mut big: Vec<(f64, i64, &str)> = Vec::new();
-        for (at, amount, spell) in crits.iter().copied().take(take) {
-            let t = w.clock.of_wall(*at);
+        for (t, amount, spell) in crits.into_iter().take(take) {
             if big.iter().all(|b| (t - b.0).abs() > BIG_GAP) {
-                big.push((t, *amount, spell.as_str()));
+                big.push((t, amount, spell));
             }
         }
         for (at, amount, spell) in big {
             let mut m = Map::new();
-            m.insert("t".into(), json!(round_n(at, 3)));
+            m.insert("t".into(), json!(at));
             m.insert("kind".into(), json!("big"));
             m.insert("who".into(), json!(spell));
             m.insert("amount".into(), json!(amount));
-            out.push(m);
-        }
-    }
-
-    for s in location {
-        let kind = s.get("kind").and_then(Value::as_str).unwrap_or("");
-        let a = s.get("a").and_then(Value::as_f64).unwrap_or(0.0);
-        if kind != "world"
-            && a > 0.0
-            && let Some(label) = s.get("label").and_then(Value::as_str)
-        {
-            let mut m = Map::new();
-            m.insert("t".into(), json!(a));
-            m.insert("kind".into(), json!("zone"));
-            m.insert("who".into(), json!(label));
-            out.push(m);
-        }
-    }
-
-    for f in fights {
-        let kind = f.get("kind").and_then(Value::as_str).unwrap_or("");
-        let b = f.get("b").and_then(Value::as_f64).unwrap_or(f64::INFINITY);
-        if kind == "killed"
-            && b < w.dur
-            && let Some(label) = f.get("label").and_then(Value::as_str)
-        {
-            let mut m = Map::new();
-            m.insert("t".into(), json!(b));
-            m.insert("kind".into(), json!("boss"));
-            m.insert("who".into(), json!(label));
             out.push(m);
         }
     }
@@ -459,6 +440,22 @@ pub struct BuiltTimeline {
     pub moments: Vec<Map<String, Value>>,
 }
 
+impl BuiltTimeline {
+    pub(super) fn build<T: LogSource>(logs: &[&T], w: &Window) -> Self {
+        let mut entries = Vec::new();
+        let where_spans = build_location(logs, w, &mut entries);
+        let (heat_up, heat_down) = build_heat(logs, w);
+        Self {
+            where_spans,
+            boss_spans: build_fights(logs, w),
+            group_spans: Vec::new(),
+            heat_up,
+            heat_down,
+            moments: build_moments(logs, w, &entries),
+        }
+    }
+}
+
 pub struct CombatLogs {
     pub wow: PathBuf,
     logs: Mutex<HashMap<PathBuf, Log>>,
@@ -557,22 +554,18 @@ impl CombatLogs {
         let mut map = self.logs.lock().unwrap();
         let keys = self.covering_keys(&folder, &w, &mut map);
         let refs: Vec<&Log> = keys.iter().filter_map(|k| map.get(k)).collect();
-        let location = build_location(&refs, &w);
-        let fights = build_fights(&refs, &w);
-        let group = build_group(&refs, &w);
-        let (heat_up, heat_down) = build_heat(&refs, &w);
-        let moments = build_moments(&refs, &w, &location, &fights);
-        let mut where_spans = location;
+        let mut built = BuiltTimeline::build(&refs, &w);
+        built.group_spans = build_group(&refs, &w);
         for (a, b) in read_loading(&folder, local_year(w.t0)) {
             if let Some((ca, cb)) = w.clip(a, b) {
                 let mut m = Map::new();
                 m.insert("a".into(), json!(ca));
                 m.insert("b".into(), json!(cb));
                 m.insert("kind".into(), json!("loading"));
-                where_spans.push(m);
+                built.where_spans.push(m);
             }
         }
-        BuiltTimeline { where_spans, boss_spans: fights, group_spans: group, heat_up, heat_down, moments }
+        built
     }
 }
 

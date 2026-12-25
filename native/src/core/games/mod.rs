@@ -6,7 +6,7 @@ use super::{
     config::Config,
     imports::Session,
     store::Part,
-    time_util::{now_epoch, round_n},
+    time_util::{event_time, now_epoch, round_n},
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -191,9 +191,7 @@ impl Timelines {
     }
 
     pub fn of_part(&self, session: &Session, part: &Part) -> PartTimeline {
-        let clock = session.clock(Some(part));
-        let built = self.build_raw(session, clock.clone(), part.duration);
-        let end = if part.live { f64::INFINITY } else { part.duration };
+        let built = self.build_raw(session, session.clock(Some(part)), part.duration);
 
         let moments = built
             .moments
@@ -207,12 +205,7 @@ impl Timelines {
             })
             .collect();
 
-        let tags = session
-            .tags()
-            .into_iter()
-            .map(|s| round_n(clock.of_session(s), 3))
-            .filter(|&t| t >= 0.0 && t <= end)
-            .collect();
+        let tags = part.tag_times(&session.tags()).collect();
 
         let zones = built
             .places_spans
@@ -246,25 +239,19 @@ impl Timelines {
             }
             let clock = session.clock(Some(&part));
             let built = self.build_raw(session, clock.clone(), part.duration);
-            let mut selected = Vec::new();
-            for m in built.moments {
-                let mt = m.get("t").and_then(Value::as_f64).unwrap_or(0.0);
-                let t = round_n(clock.session(mt), 6);
-                if t < a || t > b {
-                    continue;
-                }
-                let mut event = m.clone();
-                event.insert("t".into(), json!(round_n(t - a, 3)));
-                if mt != 0.0 || !evs.contains(&event) {
-                    selected.push(event);
+            for mut event in built.moments {
+                if let Some(mt) = event.get("t").and_then(Value::as_f64)
+                    && let Some(t) = event_time(clock.session(mt), a, b)
+                {
+                    event.insert("t".into(), json!(t));
+                    evs.push(event);
                 }
             }
-            evs.extend(selected);
         }
-        for t in session.tags() {
-            if t >= a && t <= b {
+        for at in session.tags() {
+            if let Some(t) = event_time(at, a, b) {
                 let mut m = Map::new();
-                m.insert("t".into(), json!(round_n(t - a, 3)));
+                m.insert("t".into(), json!(t));
                 m.insert("kind".into(), json!("tag"));
                 evs.push(m);
             }

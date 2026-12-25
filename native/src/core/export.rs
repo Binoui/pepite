@@ -278,7 +278,7 @@ pub fn clip_events(timelines: &Timelines, session: &Session, a: f64, b: f64, off
         .into_iter()
         .map(|mut e| {
             let t = e.get("t").and_then(Value::as_f64).unwrap_or(0.0);
-            e.insert("t".into(), json!(round_n(t + offset, 2)));
+            e.insert("t".into(), json!(round_n(t + offset, 6)));
             Value::Object(e)
         })
         .collect()

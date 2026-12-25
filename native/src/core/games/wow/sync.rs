@@ -3,10 +3,7 @@ use super::{
     format_moment,
     gameplay::{Evidence, Fact, flag_team, valid_label},
     parse::{Fight, Log, Moment},
-    timeline::{
-        BuiltTimeline, LogSource, Window, build_fights, build_gameplay, build_heat, build_location,
-        build_moments,
-    },
+    timeline::{BuiltTimeline, LogSource, Window, build_gameplay},
 };
 use crate::core::{
     clock::Clock,
@@ -255,18 +252,6 @@ impl Snapshot {
                 bail!("This line is too long for a WoW combat log.");
             }
             log.feed(line);
-        }
-        for fi in &log.fights {
-            if fi.ok == Some(true)
-                && let Some(end) = fi.end
-            {
-                log.moments.push(Moment {
-                    at: end,
-                    kind: "boss".into(),
-                    who: Some(fi.boss.clone()),
-                    spell: None,
-                });
-            }
         }
         if log.moments.is_empty() {
             bail!("No matching events found. Choose a WoW combat log with kills, deaths or interrupts.");
@@ -529,19 +514,6 @@ impl Pair {
     }
 
     pub fn build(&self, elapsed: f64, duration: f64) -> BuiltTimeline {
-        let w = self.window(elapsed, duration);
-        let logs = [&self.snapshot];
-        let location = build_location(&logs, &w);
-        let fights = build_fights(&logs, &w);
-        let (heat_up, heat_down) = build_heat(&logs, &w);
-        let moments = build_moments(&logs, &w, &location, &[]);
-        BuiltTimeline {
-            where_spans: location,
-            boss_spans: fights,
-            group_spans: Vec::new(),
-            heat_up,
-            heat_down,
-            moments,
-        }
+        BuiltTimeline::build(&[&self.snapshot], &self.window(elapsed, duration))
     }
 }

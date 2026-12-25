@@ -9,6 +9,13 @@ pub fn round_n(value: f64, digits: i32) -> f64 {
     (value * scale).round() / scale
 }
 
+/// Seconds from the start for events in [start, end), at the precision of saved cut marks.
+pub(crate) fn event_time(at: f64, start: f64, end: f64) -> Option<f64> {
+    let at = round_n(at, 6);
+    let start = round_n(start, 6);
+    (start..round_n(end, 6)).contains(&at).then(|| round_n(at - start, 6))
+}
+
 pub fn is_leap(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }

@@ -70,6 +70,13 @@ pub struct Part {
     pub live: bool,
 }
 
+impl Part {
+    pub(crate) fn tag_times(&self, tags: &[f64]) -> impl Iterator<Item = f64> {
+        let end = if self.live { f64::INFINITY } else { self.offset + self.duration };
+        tags.iter().filter_map(move |&t| super::time_util::event_time(t, self.offset, end))
+    }
+}
+
 pub struct Footage {
     path: PathBuf,
     pub offset: f64,
@@ -298,7 +305,7 @@ impl Store {
                 .unwrap_or_default()
                 .split_whitespace()
                 .filter_map(|x| x.parse::<f64>().ok())
-                .filter(|&s| s >= wall_start && s <= wall_end)
+                .filter(|s| (wall_start..wall_end).contains(s))
                 .collect();
             if !stamps.is_empty() {
                 let mut text = String::new();
@@ -308,10 +315,11 @@ impl Store {
                 fs::write(tmp_path.join("tags"), text)?;
             }
         }
+        // Earlier CS2 events establish the map and round at the start of the kept footage.
         let events: Vec<Value> = hls
             .events()
             .iter()
-            .filter(|e| e.get("at").and_then(Value::as_f64).is_some_and(|at| at <= wall_end))
+            .filter(|e| e.get("at").and_then(Value::as_f64).is_some_and(|at| at < wall_end))
             .cloned()
             .collect();
         if !events.is_empty() {
@@ -805,7 +813,7 @@ impl HlsSession {
         let stamps: Option<Vec<f64>> = text.split_whitespace().map(|x| x.parse::<f64>().ok()).collect();
         let Some(stamps) = stamps else { return Vec::new() };
         let clock = self.clock(None);
-        let mut out: Vec<f64> = stamps.into_iter().map(|s| round_n(clock.of_wall(s), 3)).collect();
+        let mut out: Vec<f64> = stamps.into_iter().map(|s| round_n(clock.of_wall(s), 6)).collect();
         out.sort_by(f64::total_cmp);
         out
     }
