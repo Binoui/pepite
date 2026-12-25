@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "packaging" / "arch"))
 from smoke import check_clip, running, wait_for, xvfb  # noqa: E402
 
+INSTALLED = "/usr/bin/pepite-desktop"
 BINARY = os.environ.get("PEPITE_DESKTOP")
 needs_picker = unittest.skipUnless(
     shutil.which("dbus-run-session") and Path("/usr/share/xdg-desktop-portal/portals/gtk.portal").exists(),
@@ -154,8 +155,9 @@ def wait_for_frame(frame, previous=None):
 
 
 @contextmanager
-def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False):
-    assert BINARY, "set PEPITE_DESKTOP to the pepite-desktop binary"
+def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False, binary=None):
+    binary = binary or BINARY
+    assert binary, "set PEPITE_DESKTOP to the pepite-desktop binary"
     with xvfb() as display:
         runtime = tmp_path / "runtime"
         runtime.mkdir(mode=0o700, exist_ok=True)
@@ -170,7 +172,7 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False):
         )
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
             env.pop(key, None)
-        command = [str(Path(BINARY).resolve())]
+        command = [str(Path(binary).resolve())]
         if picker:
             # Start the portal on the test display with its own preferences and session bus.
             config = tmp_path / ".config/xdg-desktop-portal"
@@ -261,9 +263,8 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False):
                 yield keys, frame if video else pixel, mouse, showing
 
 
-def make_sync_media(root: Path) -> Path:
+def make_sync_media(path: Path) -> Path:
     # White flashes announce three visible events. The log clock crosses midnight.
-    path = root / "midnight.mp4"
     flashes = "between(n,40,47)+between(n,1370,1377)+between(n,2392,2399)"
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=20:d=122",
@@ -675,17 +676,31 @@ class NativeWindowTests(unittest.TestCase):
 
     @needs_picker
     def test_match_wow_log_and_reopen_before_export(self):
-        video = make_sync_media(self.tmp_path)
+        video = make_sync_media(self.tmp_path / "midnight.mkv")
         log = self.tmp_path / "Raid.txt"
         fixture = REPO / "tests/fixtures/wow-v22-midnight.txt"
         shutil.copyfile(fixture, log)
-        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, mouse, showing):
+        with clipper(self.desk, self.tmp_path, video=False, picker=True) as (keys, choose, frame, _, showing):
             keys("ctrl+i")
             choose(video)
             wait_until(lambda: showing("Clip"))
-            start = wait_for_frame(frame)
+            wait_for_frame(frame)
             [local_video] = (self.desk.inbox / ".imports").glob("*/video.mp4")
             sync = local_video.with_name("sync.json")
+            keys("Right", "i", "l", "o", "e", "ctrl+Return")
+            [sidecar] = wait_for("unpaired export", lambda: inbox_metadata(self.desk))
+            meta = json.loads(sidecar.read_text())
+            self.assertEqual(meta["session"], local_video.parent.name + ".mp4")
+            self.assertEqual(meta["events"], [])
+            self.assertFalse(sidecar.with_suffix(".pepite.json").exists())
+            check_clip(self.desk.inbox, meta, 1, 11, audio=False)
+            [flash] = flash_times(sidecar.with_suffix(".mp4"))
+            self.assertApprox(flash, 1, 0.05)
+
+        # Reopen the managed copy with the original MKV gone, then pair that same recording.
+        video.unlink()
+        with clipper(self.desk, self.tmp_path, picker=True) as (keys, choose, frame, mouse, _):
+            start = wait_for_frame(frame)
             keys("Right", "Right")
             wait_for_frame(frame, start)
             keys("ctrl+g")
@@ -707,13 +722,14 @@ class NativeWindowTests(unittest.TestCase):
             self.assertApprox(json.loads(sync.read_text())["video_t"], 2, 0.05)
 
         log.unlink()
-        video.unlink()
         with clipper(self.desk, self.tmp_path) as (keys, _, _, _):
             self._check_sync_exports(keys, part=0, elapsed=0, length=120,
                                      cues={"Ash": 2, "Ember": 68.5, "Gale": 119.6})
+        for path in inbox_metadata(self.desk):
+            self.assertEqual(json.loads(path.read_text())["session"], meta["session"])
 
     def test_split_wow_recording_with_clock_step(self):
-        video = make_sync_media(self.tmp_path)
+        video = make_sync_media(self.tmp_path / "midnight.mp4")
         hls = self.tmp_path / "hls"
         hls.mkdir()
         subprocess.run([
@@ -758,6 +774,12 @@ class NativeWindowTests(unittest.TestCase):
             self.assertEqual([cut["file"] for cut in cuts], [red, blue, green])
             self.assertApprox(cuts[1]["start"], 1)
             wait_until(green_library_poster)
+            keys("ctrl+o")
+            wait_until(lambda: showing("Studio") and pixel() == "red")
+
+        # A new process must load the saved sequence and trims before rendering.
+        with clipper(self.desk, self.tmp_path, video=False) as (keys, pixel, _, showing):
+            wait_until(lambda: pixel(390) == "blue")
             keys("ctrl+o")
             wait_until(lambda: showing("Studio") and pixel() == "red")
             keys("space")
@@ -866,4 +888,13 @@ class NativeWindowTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    installed = "--installed" in sys.argv
+    if installed:
+        sys.argv.remove("--installed")
+        if not __debug__:
+            raise SystemExit("Run installed editor checks with assertions enabled")
+        BINARY = INSTALLED
+    result = unittest.main(verbosity=2, exit=False).result
+    if installed and result.skipped:
+        raise SystemExit("Installed editor checks must run without skips")
+    sys.exit(not result.wasSuccessful())

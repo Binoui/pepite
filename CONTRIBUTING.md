@@ -82,13 +82,66 @@ and removal. Keep the whole bundle so the source and build recipe stay together.
 The [Arch workflow](.github/workflows/arch.yml) tests pull requests, main,
 and version tags. It runs `cargo fmt --check`, `cargo test --release --locked`,
 and `tests/test_native.py` against the release build.
-A second job installs the package in a fresh Arch environment. It uploads
-the `pepite-arch-x86_64` bundle only after the installed commands pass.
-Publishing a GitHub Release is a separate step.
+A second job installs the package in a fresh Arch environment without a
+checkout. It previews and exports the sample, then runs the picker, combat
+log, split recording and Studio tests against `/usr/bin/pepite-desktop`.
+Any skipped installed test fails the job. The workflow uploads
+`pepite-arch-x86_64` after these checks pass. Publication is a separate step.
 
-To repeat the installation check, copy just `packaging/arch/smoke.py` and
-the bundle to a clean Arch environment. Install the package as described
-in INSTALL.md. Install `python`, `xorg-server-xvfb`, `xdotool`, `imagemagick`,
-`ttf-dejavu` and `vulkan-swrast`. Run `/usr/bin/python -I smoke.py` as a
-regular user. The test creates a temporary home, verifies the `pepite` CLI
-(`--version`, `setup cs2`), and previews & exports a sample clip under Xvfb.
+To repeat the checks, use a disposable Arch environment with `python`,
+`xorg-server-xvfb`, `xdotool`, `imagemagick`, `ttf-dejavu`, `vulkan-swrast`,
+`dbus` and `xdg-desktop-portal-gtk`. Verify and install the bundle as described
+in its INSTALL.md. As a regular user in the bundle directory, run the tests
+from the included source archive. They use temporary homes and private displays.
+
+```sh
+checks=$(mktemp -d)
+bsdtar -xf ./pepite-*.tar.gz -C "$checks" --strip-components 1 \
+  'pepite-*/packaging/arch/smoke.py' 'pepite-*/tests/test_native.py' \
+  'pepite-*/tests/fixtures/wow-v22-midnight.txt'
+export LIBGL_ALWAYS_SOFTWARE=1
+/usr/bin/python -I "$checks/packaging/arch/smoke.py"
+/usr/bin/python -I "$checks/tests/test_native.py" --installed
+```
+
+The last command runs the complete native suite. The [install job](.github/workflows/arch.yml)
+selects four cases. The tests drive the file chooser with generated MP4 and MKV
+files, decode exports before and after WoW pairing, and restart the editor
+before reopening imports and rendering a saved montage.
+
+### Check the upgrade from Python
+
+Run this release check in a disposable Arch environment with the test tools
+above. Keep the candidate and a trusted Python-backed bundle in separate
+folders. Verify both with `sha256sum --strict --check SHA256SUMS`. The
+reference package is `0.2.0-1` from [df7c8a8](https://github.com/Binoui/pepite/commit/df7c8a89b86d1643526e95ea324d2ad5672eeb99).
+It needs its matching system Python version. The Rust revision is `0.2.0-2`.
+
+Set `previous` and `candidate` to the absolute bundle directories and run these
+commands from the candidate's extracted source. Run
+[the helper](packaging/arch/upgrade.py) as a regular user. It creates a new
+directory, uses the installed Python package to write the test data and saves
+checksums for the recording, import, metadata, sync, clip, companion and project.
+The editor tests work on a copy. Keep capture and any old editor service off.
+
+```sh
+set -eu
+data=$(mktemp -d)/library
+sudo pacman -U "$previous"/pepite-*.pkg.tar.zst
+/usr/bin/python -I packaging/arch/upgrade.py seed "$data"
+
+sudo pacman -U "$candidate"/pepite-*.pkg.tar.zst
+/usr/bin/python -I packaging/arch/upgrade.py reopen "$data"
+
+sudo pacman -U "$previous"/pepite-*.pkg.tar.zst
+/usr/bin/python -I packaging/arch/upgrade.py rollback "$data"
+
+sudo pacman -R pepite
+(cd "$data" && sha256sum --strict --check SHA256SUMS)
+```
+
+Expect an upgrade and a downgrade in pacman's output.
+All eight checksums must match after each operation. The Rust editor must
+export both synchronized kills and render the seven-second project. The
+older package must list both recordings, the paired log, clip and project
+again after rollback.

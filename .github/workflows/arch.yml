@@ -74,7 +74,8 @@ jobs:
       - name: Install the window test tools
         run: |
           pacman -Sy --needed --noconfirm archlinux-keyring
-          pacman -Su --needed --noconfirm python xorg-server-xvfb xdotool imagemagick ttf-dejavu vulkan-swrast
+          pacman -Su --needed --noconfirm python xorg-server-xvfb xdotool imagemagick ttf-dejavu \
+            vulkan-swrast dbus xdg-desktop-portal-gtk
           useradd --create-home --user-group tester
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -90,6 +91,21 @@ jobs:
           cd /home/tester
           setpriv --reuid=tester --regid=tester --clear-groups --no-new-privs --reset-env \
             env LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 /usr/bin/python -I /tmp/smoke.py
+
+      - name: Verify native imports, log pairing and Studio after restart
+        working-directory: dist
+        run: |
+          mkdir /tmp/checks
+          bsdtar -xf ./pepite-*.tar.gz -C /tmp/checks --strip-components 1 \
+            'pepite-*/packaging/arch/smoke.py' 'pepite-*/tests/test_native.py' \
+            'pepite-*/tests/fixtures/wow-v22-midnight.txt'
+          cd /home/tester
+          setpriv --reuid=tester --regid=tester --clear-groups --no-new-privs --reset-env \
+            env LANG=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 /usr/bin/python -I /tmp/checks/tests/test_native.py --installed \
+            NativeWindowTests.test_import_and_relink_through_native_picker \
+            NativeWindowTests.test_match_wow_log_and_reopen_before_export \
+            NativeWindowTests.test_split_wow_recording_with_clock_step \
+            NativeWindowTests.test_native_montage
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

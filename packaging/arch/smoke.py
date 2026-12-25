@@ -54,7 +54,7 @@ def xvfb():
     raise RuntimeError("Xvfb did not start on any display from :200 to :219")
 
 
-def check_clip(folder, meta, start, end):
+def check_clip(folder, meta, start, end, *, audio=True):
     video = folder / meta["file"]
     assert meta == json.loads(video.with_suffix(".json").read_text()), meta
     assert (meta["mode"], meta["start"], meta["end"]) == ("exact", start, end), meta
@@ -62,7 +62,8 @@ def check_clip(folder, meta, start, end):
         "ffprobe", "-v", "error", "-show_entries", "stream=codec_name:format=duration",
         "-of", "json", video,
     ], timeout=10))
-    assert {s["codec_name"] for s in probe["streams"]} == {"h264", "aac"}, probe
+    expected = ["aac", "h264"] if audio else ["h264"]
+    assert sorted(s["codec_name"] for s in probe["streams"]) == expected, probe
     assert abs(float(probe["format"]["duration"]) - (end - start)) < 0.1, probe
     subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", video, "-f", "null", "-"],
                    check=True, timeout=30)
