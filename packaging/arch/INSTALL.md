@@ -51,12 +51,27 @@ Press **Ctrl+1** to review saved clips, then **A** to add each one to a
 project. Choose **Open in Studio** to arrange, brief, send to T3, or export it.
 No background server or systemd session is needed for editing.
 
+## Known limitations
+
+- Imported WoW recordings use one time offset. Check a second event near
+  the end of long recordings. A pause or clock drift can move later events
+  out of sync.
+- Fast copy can include footage from the previous keyframe. Use Exact for
+  a frame-accurate start.
+- The package uses the system mpv and FFmpeg builds. The automated window
+  checks use X11 and software rendering. Test playback and capture on your
+  own GPU before relying on background recording.
+
 ## Upgrade, roll back or remove
 
 Finish any recording and save your project. Close all Pépite windows.
 If you use background recording, stop the active recorder unit with
 `systemctl --user stop pepite-recorder.service`. (If upgrading from an older
 Python-backed release, also stop any leftover `pepite.service`.)
+
+The Rust package uses Arch revision `0.2.0-2` so pacman can upgrade from
+the Python-backed `0.2.0-1`. Several test builds used that earlier revision.
+Check the bundle's `COMMIT` before choosing a rollback package.
 
 - To upgrade, repeat the install steps from a newer bundle.
 - **Before rolling back**, move unrelated files and folders out of the recording folder.

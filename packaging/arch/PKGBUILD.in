@@ -1,6 +1,6 @@
 pkgname=pepite
 pkgver=@VERSION@
-pkgrel=1
+pkgrel=2
 pkgdesc='Native World of Warcraft clip editor and background recorder'
 arch=('x86_64')
 url='https://github.com/Binoui/pepite'
