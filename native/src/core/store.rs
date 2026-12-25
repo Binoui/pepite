@@ -2,11 +2,10 @@ use super::{
     clock::{Clock, Step},
     ffmpeg,
     time_util::{
-        format_local_session_stamp, format_now_local_iso_secs, format_now_local_session_stamp, now_epoch,
-        parse_session_stamp, round_n,
+        format_local_session_stamp, format_now_local_iso_secs, now_epoch, parse_session_stamp, round_n,
     },
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
@@ -16,25 +15,29 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::NamedTempFile;
 
+mod retention;
+
 pub const STEP_SIDE: usize = 3;
 pub const STEP_WINDOW: usize = 2 * STEP_SIDE;
 pub const FILE_STEP: f64 = 6.0;
 
+fn session_stamp(name: &str) -> bool {
+    let pattern = b"0000-00-00_00-00-00";
+    name.len() == pattern.len()
+        && name.bytes().zip(pattern).all(|(b, e)| if *e == b'0' { b.is_ascii_digit() } else { b == *e })
+}
+
 pub fn valid_session_name(name: &str) -> bool {
-    let Some((stamp, suffix)) = name.split_at_checked(19) else { return false };
-    let valid_stamp = stamp
-        .bytes()
-        .zip(b"0000-00-00_00-00-00")
-        .all(|(b, e)| if *e == b'0' { b.is_ascii_digit() } else { b == *e });
-    valid_stamp && matches!(suffix, "" | ".mp4")
+    session_stamp(name.strip_suffix(".mp4").unwrap_or(name))
 }
 
 pub fn valid_piece_name(name: &str) -> bool {
-    if name == "init.mp4" {
-        return true;
-    }
-    name.strip_prefix("seg")
-        .and_then(|s| s.strip_suffix(".m4s"))
+    name == "init.mp4" || numbered(name, "seg", ".m4s")
+}
+
+fn numbered(name: &str, prefix: &str, suffix: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|s| s.strip_suffix(suffix))
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
@@ -114,12 +117,19 @@ impl Store {
     }
 
     pub fn live_name(&self) -> String {
-        fs::read_to_string(self.root.join(".live")).map(|s| s.trim().to_owned()).unwrap_or_default()
+        let path = self.root.join(".live");
+        let max_len = "YYYY-MM-DD_HH-MM-SS\r\n".len() as u64;
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= max_len) {
+            return String::new();
+        }
+        let name = fs::read_to_string(path).unwrap_or_default();
+        let name = name.trim();
+        if session_stamp(name) { name.to_owned() } else { String::new() }
     }
 
     pub fn live(self: &Arc<Self>) -> Result<HlsSession> {
         let name = self.live_name();
-        if name.is_empty() || !self.root.join(&name).is_dir() {
+        if name.is_empty() || !self.root.join(&name).symlink_metadata().is_ok_and(|m| m.is_dir()) {
             bail!("nothing is recording");
         }
         Ok(HlsSession { store: Arc::clone(self), name: name.clone(), path: self.root.join(name) })
@@ -128,14 +138,18 @@ impl Store {
     pub fn get(self: &Arc<Self>, name: &str) -> Result<StoreSession> {
         if valid_session_name(name) {
             let p = self.root.join(name);
-            if p.join("index.m3u8").is_file() {
+            let kind = p.symlink_metadata()?.file_type();
+            if kind.is_dir()
+                && session_stamp(name)
+                && p.join("index.m3u8").symlink_metadata().is_ok_and(|m| m.is_file())
+            {
                 return Ok(StoreSession::Hls(HlsSession {
                     store: Arc::clone(self),
                     name: name.to_owned(),
                     path: p,
                 }));
             }
-            if p.extension().is_some_and(|e| e == "mp4") && p.is_file() {
+            if kind.is_file() && name.ends_with(".mp4") {
                 return Ok(StoreSession::File(FileSession {
                     store: Arc::clone(self),
                     name: name.to_owned(),
@@ -154,17 +168,44 @@ impl Store {
         names.into_iter().filter_map(|name| self.get(&name).ok()).collect()
     }
 
+    pub(super) fn ensure_idle(&self) -> Result<()> {
+        let path = self.root.join(".live");
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+            Ok(_) => bail!(
+                "{} is in use. Stop any previous recorder or choose another PEPITE_DIR.",
+                path.display()
+            ),
+        }
+    }
+
     pub fn begin(self: &Arc<Self>, game: &str) -> Result<HlsSession> {
-        let name = format_now_local_session_stamp();
-        let path = self.root.join(&name);
-        fs::create_dir_all(&path)?;
-        fs::write(path.join("game"), format!("{game}\n"))?;
-        fs::write(self.root.join(".live"), format!("{name}\n"))?;
+        fs::create_dir_all(&self.root)?;
+        self.ensure_idle()?;
+        let mut ts = now_epoch() as i64;
+        let (name, path) = loop {
+            let name = format_local_session_stamp(ts);
+            let path = self.root.join(&name);
+            match fs::create_dir(&path) {
+                Ok(()) => break (name, path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => ts += 1,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        retention::mark(&path)?;
+        writeln!(fs::File::create_new(path.join("game"))?, "{game}")?;
+        let mut live = NamedTempFile::new_in(&self.root)?;
+        writeln!(live, "{name}")?;
+        live.persist_noclobber(self.root.join(".live"))?;
         Ok(HlsSession { store: Arc::clone(self), name, path })
     }
 
     pub fn end(&self) {
-        let _ = fs::remove_file(self.root.join(".live"));
+        let name = self.live_name();
+        if !name.is_empty() && retention::owned(&self.root.join(name)) {
+            let _ = fs::remove_file(self.root.join(".live"));
+        }
     }
 
     pub fn finalize(&self) -> Vec<String> {
@@ -175,40 +216,22 @@ impl Store {
         dirs.sort();
         for d in dirs {
             let Some(name) = d.file_name().and_then(|n| n.to_str()) else { continue };
-            if d.is_dir() && name.starts_with(".keep-") {
-                if let Ok(meta) = d.metadata()
+            if name.starts_with(retention::KEEP_PREFIX) {
+                if let Ok(meta) = d.symlink_metadata()
+                    && meta.is_dir()
                     && let Some(mt) = mtime_secs(&meta)
                     && now_epoch() - mt > 3600.0
                 {
-                    let _ = fs::remove_dir_all(&d);
+                    let _ = retention::remove(&d);
                 }
-                continue;
-            }
-            if !d.is_dir() || !valid_session_name(name) || name == live {
-                continue;
-            }
-            let playlist = d.join("index.m3u8");
-            if playlist.is_file() {
-                if let Ok(text) = fs::read_to_string(&playlist)
-                    && !text.contains("#EXT-X-ENDLIST")
-                {
-                    let nl = if text.ends_with('\n') || text.is_empty() { "" } else { "\n" };
-                    let _ = fs::write(&playlist, format!("{text}{nl}#EXT-X-ENDLIST\n"));
-                    closed.push(name.to_owned());
-                }
-            } else {
-                let has_seg = fs::read_dir(&d).ok().into_iter().flatten().flatten().any(|e| {
-                    e.file_name().to_str().is_some_and(|n| n.starts_with("seg") && n.ends_with(".m4s"))
-                });
-                if !has_seg {
-                    let _ = fs::remove_dir_all(&d);
-                }
+            } else if session_stamp(name) && name != live && retention::finalize(&d).unwrap_or(false) {
+                closed.push(name.to_owned());
             }
         }
         closed
     }
 
-    pub fn sizes(&self, sessions: &[StoreSession]) -> HashMap<String, u64> {
+    pub fn retention_sizes(&self, sessions: &[StoreSession]) -> HashMap<String, u64> {
         let live = self.live_name();
         let mut kept: Vec<&StoreSession> = sessions.iter().filter(|s| s.kept()).collect();
         kept.sort_by(|a, b| a.name().cmp(b.name()));
@@ -220,9 +243,11 @@ impl Store {
         let mut seen: HashSet<(u64, u64)> = HashSet::new();
         let mut out = HashMap::new();
         for s in kept.into_iter().chain(living).chain(rest) {
+            let StoreSession::Hls(hls) = s else { continue };
+            let Some(files) = retention::files(&hls.path) else { continue };
             let mut total = 0u64;
-            for f in s.files() {
-                if let Ok(st) = fs::metadata(&f) {
+            for f in files {
+                if let Ok(st) = f.symlink_metadata() {
                     #[cfg(unix)]
                     {
                         use std::os::unix::fs::MetadataExt;
@@ -265,8 +290,9 @@ impl Store {
         let wall_start = clock.wall(used[0].start);
         let wall_end = clock.wall(used.last().unwrap().start + used.last().unwrap().length);
 
-        let tmp = tempfile::Builder::new().prefix(".keep-").tempdir_in(&self.root)?;
+        let tmp = tempfile::Builder::new().prefix(retention::KEEP_PREFIX).tempdir_in(&self.root)?;
         let tmp_path = tmp.path();
+        retention::mark(tmp_path)?;
 
         fs::hard_link(hls.path.join("init.mp4"), tmp_path.join("init.mp4"))?;
         let target_dur = used.iter().map(|p| p.length as i64 + 1).max().unwrap_or(7).max(7);
@@ -338,12 +364,15 @@ impl Store {
         let name = loop {
             let candidate = format_local_session_stamp(ts);
             let dst = self.root.join(&candidate);
-            if !dst.exists() {
-                let kept_dir = tmp.keep();
-                fs::rename(&kept_dir, &dst)?;
-                break candidate;
+            match dst.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    fs::rename(tmp.path(), &dst)?;
+                    let _ = tmp.keep();
+                    break candidate;
+                }
+                Err(e) => return Err(e.into()),
+                Ok(_) => ts += 1,
             }
-            ts += 1;
         };
         Ok(HlsSession { store: Arc::clone(self), name: name.clone(), path: self.root.join(name) })
     }
@@ -352,18 +381,25 @@ impl Store {
         let live = self.live_name();
         let mut sessions = self.sessions();
         sessions.sort_by(|a, b| a.name().cmp(b.name()));
-        let sizes = self.sizes(&sessions);
+        let sizes = self.retention_sizes(&sessions);
         let mut total: u64 = sizes.values().sum();
         let mut gone = Vec::new();
         for s in sessions {
             if total <= cap {
                 break;
             }
-            if s.name() != live && !s.kept() {
-                let sz = sizes.get(s.name()).copied().unwrap_or(0);
-                s.delete();
-                total = total.saturating_sub(sz);
-                gone.push(s.name().to_owned());
+            if let StoreSession::Hls(hls) = s
+                && let Some(&size) = sizes.get(&hls.name)
+                && hls.name != live
+                && !hls.kept()
+            {
+                if let Err(e) = hls.delete() {
+                    // A partial deletion invalidates the remaining byte count.
+                    eprintln!("Could not rotate {}. {e}", hls.name);
+                    break;
+                }
+                total = total.saturating_sub(size);
+                gone.push(hls.name);
             }
         }
         gone
@@ -451,10 +487,11 @@ impl StoreSession {
         }
     }
 
-    pub fn unkeep(&self) {
+    pub fn unkeep(&self) -> Result<()> {
         if let Self::Hls(s) = self {
-            s.unkeep();
+            s.unkeep()?;
         }
+        Ok(())
     }
 
     pub fn clock(&self, part: Option<&Part>) -> Clock {
@@ -517,17 +554,17 @@ impl StoreSession {
         }
     }
 
-    pub fn delete(&self) {
+    pub(crate) fn uncapped_size(&self) -> u64 {
         match self {
-            Self::Hls(s) => s.delete(),
-            Self::File(s) => s.delete(),
-        }
-    }
-
-    fn files(&self) -> Vec<PathBuf> {
-        match self {
-            Self::Hls(s) => s.files(),
-            Self::File(s) => s.files(),
+            Self::File(s) => s.path.symlink_metadata().map_or(0, |m| m.len()),
+            Self::Hls(s) => fs::read_dir(&s.path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| entry.metadata().ok())
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
+                .sum(),
         }
     }
 }
@@ -560,25 +597,10 @@ impl HlsSession {
         self.path.join("keep").is_file()
     }
 
-    pub fn unkeep(&self) {
-        let _ = fs::remove_file(self.path.join("keep"));
-    }
-
-    fn files(&self) -> Vec<PathBuf> {
-        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-            let Ok(entries) = fs::read_dir(dir) else { return };
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.is_dir() {
-                    walk(&p, out);
-                } else if p.is_file() {
-                    out.push(p);
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(&self.path, &mut out);
-        out
+    pub fn unkeep(&self) -> Result<()> {
+        ensure!(retention::files(&self.path).is_some(), "This recording is outside automatic rotation.");
+        fs::remove_file(self.path.join("keep"))?;
+        Ok(())
     }
 
     pub fn pieces(&self) -> (Arc<Vec<Piece>>, bool) {
@@ -816,8 +838,8 @@ impl HlsSession {
         Ok(())
     }
 
-    pub fn delete(&self) {
-        let _ = fs::remove_dir_all(&self.path);
+    fn delete(&self) -> std::io::Result<()> {
+        retention::remove(&self.path)?;
         if let Ok(mut c) = self.store.pieces_cache.lock() {
             c.remove(&self.name);
         }
@@ -827,6 +849,7 @@ impl HlsSession {
         if let Ok(mut c) = self.store.events_cache.lock() {
             c.remove(&self.name);
         }
+        Ok(())
     }
 
     pub fn playlist(&self, part: &Part) -> String {
@@ -925,15 +948,6 @@ impl FileSession {
             duration: ffmpeg::duration(&self.path).unwrap_or(0.0),
             live: false,
         }]
-    }
-
-    fn files(&self) -> Vec<PathBuf> {
-        if self.path.is_file() { vec![self.path.clone()] } else { Vec::new() }
-    }
-
-    pub fn delete(&self) {
-        let _ = fs::remove_file(&self.path);
-        let _ = fs::remove_dir_all(self.store.root.join(".thumbs").join(&self.name));
     }
 
     pub fn thumb_times(&self, part: &Part) -> Vec<f64> {

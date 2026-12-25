@@ -202,7 +202,7 @@ impl Desk {
     pub fn state(&self) -> StateSnapshot {
         let live = self.store.live_name();
         let raw = self.store.sessions();
-        let sizes = self.store.sizes(&raw);
+        let sizes = self.store.retention_sizes(&raw);
         let kept: std::collections::HashSet<String> =
             raw.iter().filter(|s| s.kept()).map(|s| s.name().to_owned()).collect();
         let room_map = store::room(&sizes, &live, self.cfg.cap, &kept);
@@ -210,7 +210,7 @@ impl Desk {
         let mut sessions: Vec<SessionRow> = raw
             .into_iter()
             .map(|s| {
-                let sz = sizes.get(s.name()).copied().unwrap_or(0);
+                let sz = sizes.get(s.name()).copied().unwrap_or_else(|| s.uncapped_size());
                 let mut row = self.build_session_row(&Session::Store(s), sz);
                 row.room = room_map.get(&row.name).copied();
                 row
@@ -383,7 +383,7 @@ impl Desk {
 
     pub fn unkeep(&self, name: &str) -> Result<bool> {
         let s = self.store.get(name)?;
-        s.unkeep();
+        s.unkeep()?;
         Ok(s.kept())
     }
 
