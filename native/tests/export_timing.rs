@@ -453,3 +453,35 @@ fn split_hls_uses_part_time_for_cuts_and_session_time_to_retag_across_a_new_spli
         }
     }
 }
+
+#[test]
+fn hls_footage_joins_only_overlapping_segments_in_playlist_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let dir = desk.store.root.join(SESSION);
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("init.mp4"), b"init").unwrap();
+    let mut playlist = String::from("#EXTM3U\n");
+    for i in [0, 2, 1, 3] {
+        let file = format!("seg{i:05}.m4s");
+        writeln!(playlist, "#EXTINF:6.0,\n{file}").unwrap();
+        fs::write(dir.join(file), [i; 32768]).unwrap();
+    }
+    fs::write(dir.join("index.m3u8"), playlist).unwrap();
+    let session = desk.session(SESSION).unwrap();
+    let footage = session.footage(7.5, 18.0).unwrap();
+    assert_eq!(footage.offset, 1.5);
+    let path = footage.path().to_owned();
+    assert_eq!(fs::read(&path).unwrap(), [b"init".as_slice(), &[2; 32768], &[1; 32768]].concat());
+    drop(footage);
+    assert!(!path.exists());
+
+    fs::remove_file(dir.join("seg00001.m4s")).unwrap();
+    assert!(session.footage(7.5, 18.0).is_err());
+    assert!(
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().starts_with(".export-"))
+    );
+}

@@ -921,9 +921,9 @@ impl HlsSession {
             bail!("that part of the session isn't recorded yet");
         }
         let mut tmp = tempfile::Builder::new().prefix(".export-").suffix(".mp4").tempfile_in(&self.path)?;
-        tmp.write_all(&fs::read(self.path.join("init.mp4"))?)?;
-        for p in &used {
-            tmp.write_all(&fs::read(self.path.join(&p.file))?)?;
+        for file in std::iter::once("init.mp4").chain(used.iter().map(|p| p.file.as_str())) {
+            let mut input = fs::File::open(self.path.join(file))?;
+            std::io::copy(&mut input, tmp.as_file_mut())?;
         }
         tmp.flush()?;
         let path = tmp.path().to_path_buf();
