@@ -24,12 +24,12 @@ def running(*args, **kwargs):
                     os.killpg(process.pid, signal.SIGKILL)
 
 
-def wait_for(description, check):
+def wait_for(description, check, *, interval=0.1):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if result := check():
             return result
-        time.sleep(0.1)
+        time.sleep(interval)
     raise TimeoutError(f"Waiting for {description}")
 
 
@@ -45,9 +45,13 @@ def xvfb():
         return owner == server.pid
 
     for number in range(200, 220):
+        # Other workers may already be using the low numbers. The lock can
+        # race, so still verify the PID and socket after starting our server.
+        if Path(f"/tmp/.X{number}-lock").exists():
+            continue
         # -displayfd would skip the X lock files, take over a live desktop's :0 and delete its socket on exit.
         with running("Xvfb", f":{number}", "-screen", "0", "1440x900x24", "-nolisten", "tcp") as server:
-            wait_for(f"Xvfb :{number}", lambda: server.poll() is not None or accepting())
+            wait_for(f"Xvfb :{number}", lambda: server.poll() is not None or accepting(), interval=0.01)
             if server.returncode is None:
                 yield f":{number}"
                 return
