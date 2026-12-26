@@ -306,7 +306,12 @@ impl Clipper {
         self.library = library;
         self.error = None;
         self.browser.loaded = true;
-        if first && self.library.clips.is_empty() && !self.library.recordings.is_empty() {
+        // A shortcut can open Finder while the initial library scan is running.
+        if first
+            && self.browser.shelf == Shelf::Saved
+            && self.library.clips.is_empty()
+            && !self.library.recordings.is_empty()
+        {
             self.browser.shelf = Shelf::Recordings;
         }
         let recordings = &self.library.recordings;
