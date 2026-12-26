@@ -6,6 +6,12 @@ on:
     branches: [main]
     tags: ['v*']
 
+# Keep the latest automatic run per PR or main. A release or an explicit
+# rerun of an older commit must never displace another build.
+concurrency:
+  group: arch-${{ (github.ref_type == 'tag' || github.run_attempt > 1) && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 permissions: {}
 
 defaults:
