@@ -39,6 +39,20 @@ Xvfb GPUI window suite from the repository root:
 PEPITE_DESKTOP="$PWD/native/target/release/pepite-desktop" python3 tests/test_native.py
 ```
 
+For a faster local window run on a machine with CPU and memory to spare,
+use four isolated pytest workers. This optional command uses `uv` to get
+`pytest-xdist`. Each worker starts its own Xvfb display and editor.
+
+```sh
+PEPITE_DESKTOP="$PWD/native/target/release/pepite-desktop" \
+  uv run --no-project --with pytest-xdist pytest -n 4 --dist worksteal -q -rs tests/test_native.py
+```
+
+On a busy machine the file picker can time out. Use the serial command above
+to investigate a failure. For a single case, append a filter such as
+`-k test_native_montage` to that command. Keep the installed package checks
+on the serial runner with `--installed` so skipped tests still fail the job.
+
 The native file picker tests use a private display and session bus. They open MP4
 and MKV files, relink a moved copy, and [match a WoW log](docs/wow-sync.md) before
 restarting the editor and checking the exported frames. Both tests report a skip
