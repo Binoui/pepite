@@ -489,19 +489,24 @@ impl Imports {
         Ok(())
     }
 
-    pub fn sessions(&self) -> Vec<ImportedRecording> {
-        if !self.root.is_dir() || is_symlink(&self.root) {
+    pub(super) fn session_names(&self) -> Vec<String> {
+        if is_symlink(&self.root) {
             return Vec::new();
         }
         let Ok(entries) = fs::read_dir(&self.root) else { return Vec::new() };
-        let mut out = Vec::new();
-        for entry in entries.flatten() {
-            let name = format!("{}.mp4", entry.file_name().to_string_lossy());
-            if let Ok(rec) = self.lookup(&name) {
-                out.push(rec);
-            }
-        }
-        out
+        entries
+            .flatten()
+            .map(|entry| format!("{}.mp4", entry.file_name().to_string_lossy()))
+            .filter(|name| is_import_name(name))
+            .collect()
+    }
+
+    pub(super) fn iter_sessions(&self) -> impl Iterator<Item = ImportedRecording> + '_ {
+        self.session_names().into_iter().filter_map(|name| self.lookup(&name).ok())
+    }
+
+    pub fn sessions(&self) -> Vec<ImportedRecording> {
+        self.iter_sessions().collect()
     }
 
     fn save_sync(&self, name: &str, pair: Option<&Pair>, revision: &str) -> Result<()> {

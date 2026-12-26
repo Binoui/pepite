@@ -223,7 +223,7 @@ impl Desk {
             })
             .collect();
 
-        for imp in self.imports.sessions() {
+        for imp in self.imports.iter_sessions() {
             let sz = imp.size();
             sessions.push(self.build_session_row(&Session::Import(imp), sz));
         }
@@ -276,21 +276,20 @@ impl Desk {
 
     pub fn find(&self, query: Query) -> Result<FindPageResult> {
         let query = query.normalized()?;
-        let mut sessions: Vec<Session> = self
-            .store
-            .sessions()
-            .into_iter()
-            .map(Session::Store)
-            .chain(self.imports.sessions().into_iter().map(Session::Import))
-            .collect();
-        sessions.sort_by(|a, b| b.name().cmp(a.name()));
+        // A paired import can hold an entire combat log. Only open candidates
+        // as we reach them, so a full page leaves older snapshots untouched.
+        let mut names = self.store.session_names();
+        names.extend(self.imports.session_names());
+        names.retain(|name| name.starts_with(&query.date));
+        names.sort_unstable_by(|a, b| b.cmp(a));
 
         let mut skipped = 0usize;
         let mut page = Vec::with_capacity(PAGE_SIZE + 1);
         let tl = self.timeline_for(&query.game);
 
-        'outer: for session in sessions {
-            if (!query.date.is_empty() && session.day() != query.date) || session.game() != query.game {
+        'outer: for name in names {
+            let Ok(session) = self.session(&name) else { continue };
+            if session.game() != query.game {
                 continue;
             }
             let revision = session.pair().map(|p| p.revision.clone());

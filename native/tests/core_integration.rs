@@ -671,3 +671,45 @@ fn symlinked_imports_are_never_relink_or_removal_targets() {
     }
     assert_eq!(fs::read(source).unwrap(), b"original");
 }
+
+#[test]
+fn finder_paginates_paired_imports_in_date_order_and_skips_missing_media() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let desk = test_desk(tmp.path());
+    let video = tmp.path().join("source.mp4");
+    make_test_mp4(&video, 10);
+    let snap = Snapshot::parse_bytes(include_bytes!("../../tests/fixtures/wow-v22.txt")).unwrap();
+    let sync = serde_json::to_vec(&json!({
+        "version": 1, "index": 0, "video_t": 2.5, "revision": "a".repeat(32), "snapshot": snap.to_json()
+    }))
+    .unwrap();
+    let mut expected = Vec::new();
+    for day in 1..=15 {
+        let stem = format!("2026-11-{day:02}_20-00-00_{day:032x}");
+        let folder = desk.imports.root.join(&stem);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("metadata.json"), r#"{"label":"source.mp4"}"#).unwrap();
+        fs::write(folder.join("sync.json"), &sync).unwrap();
+        if day != 14 {
+            fs::hard_link(&video, folder.join("video.mp4")).unwrap();
+            expected.push(format!("{stem}.mp4"));
+            expected.push(format!("{stem}.mp4"));
+        }
+    }
+    expected.reverse();
+    let query = Query { action: "kill".into(), ..Default::default() };
+    let first = desk.find(query.clone()).unwrap();
+    assert!(first.more);
+    assert_eq!(first.results.len(), pepite_core::core::PAGE_SIZE);
+    let next = desk.find(Query { offset: first.results.len(), ..query.clone() }).unwrap();
+    assert!(!next.more);
+    let names: Vec<_> = first.results.into_iter().chain(next.results).map(|p| p.name).collect();
+    assert_eq!(names, expected);
+    let day = desk.find(Query { date: "2026-11-03".into(), ..query }).unwrap();
+    assert_eq!(day.results.len(), 2);
+    assert!(day.results.iter().all(|p| p.name.starts_with("2026-11-03")));
+    assert_eq!(desk.state().sessions.len(), 15);
+}
