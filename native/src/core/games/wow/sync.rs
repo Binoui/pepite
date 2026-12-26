@@ -257,7 +257,7 @@ impl Snapshot {
             bail!("No matching events found. Choose a WoW combat log with kills, deaths or interrupts.");
         }
         log.moments.sort_by(|a, b| a.at.total_cmp(&b.at));
-        let evidence = log.evidence().clone();
+        let evidence = log.take_evidence();
         Ok(Self {
             moments: log.moments,
             crits: log.crits,
@@ -511,6 +511,15 @@ impl Pair {
 
     pub fn gameplay(&self, elapsed: f64, duration: f64) -> Option<Map<String, Value>> {
         build_gameplay(&[&self.snapshot], &self.window(elapsed, duration))
+    }
+
+    pub(in crate::core::games) fn editor_timeline(
+        &self,
+        elapsed: f64,
+        duration: f64,
+        heat: bool,
+    ) -> BuiltTimeline {
+        BuiltTimeline::editor(&[&self.snapshot], &self.window(elapsed, duration), heat)
     }
 
     pub fn build(&self, elapsed: f64, duration: f64) -> BuiltTimeline {
