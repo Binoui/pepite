@@ -203,7 +203,10 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False, binary=N
             ).splitlines()[0].decode()
             subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
 
-            def frame():
+            def frame(tab="Clip"):
+                # Clip ignores keys until its video loads, and Library has enough colors to pass for one.
+                if not showing(tab):
+                    return None
                 data = subprocess.check_output(
                     ["magick", "import", "-window", window, "-crop", "440x240+250+170",
                      "-format", "%k %#", "info:"],
@@ -222,23 +225,29 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False, binary=N
                 )
                 return dominant(rgb)
 
-            def showing(tab, *, action=None):
-                title = subprocess.check_output(["xdotool", "getwindowname", window], env=env, timeout=5)
-                if not title.strip().endswith(tab.encode()):
-                    return False
-                if action is None:
-                    return True
-                # These actions turn gold when their result or video frame is ready.
-                crop = {
-                    "Match": "80x26+1060+69",
-                    "Open in Clip": "125x54+1080+308",
-                    "Export clip": "95x24+1105+756",
-                }[action]
+            def gold(crop):
                 rgb = subprocess.check_output(
                     ["magick", "import", "-window", window, "-crop", crop,
                      "-depth", "8", "rgb:-"], env=env, timeout=5,
                 )
                 return any(r > 210 and g > 155 and b < 130 for r, g, b in zip(rgb[::3], rgb[1::3], rgb[2::3]))
+
+            def showing(tab, *, action=None):
+                title = subprocess.check_output(["xdotool", "getwindowname", window], env=env, timeout=5)
+                if not title.strip().endswith(tab.encode()):
+                    return False
+                # The title changes before the window repaints. The gold underline moves with the new screen.
+                if not gold({"Library": "20x1+510+58", "Clip": "20x1+611+58", "Studio": "20x1+710+58"}[tab]):
+                    return False
+                if action is None:
+                    return True
+                # These actions turn gold when their result or video frame is ready.
+                return gold({
+                    "Match": "80x26+1060+69",
+                    "Continue in Clip": "90x16+190+191",
+                    "Open in Clip": "125x54+1080+308",
+                    "Export clip": "95x24+1105+756",
+                }[action])
 
             def choose(path, *, wait_for_match=False):
                 dialog = subprocess.check_output(
@@ -454,15 +463,14 @@ class NativeWindowTests(unittest.TestCase):
         source = use_media(self.media, self.desk.root)
         with clipper(self.desk, self.tmp_path) as (keys, frame, mouse, showing):
             keys("Right", "Right", "i", "l", "o", "ctrl+q", "Escape")
-            self.assertTrue(showing("Clip"))
+            wait_until(lambda: showing("Clip"))
             mouse(1054, 84, "click", "1")
             wait_until(lambda: list(self.desk.root.glob("*/keep")))
             mouse(745, 768, "click", "1")
             keys("w", "i", "n", "Return", "ctrl+Return")
             wait_until(lambda: list(self.desk.inbox.glob("*_win-*.json")))
             keys("ctrl+z", "ctrl+1")
-            wait_until(lambda: showing("Library"))
-            wait_for_frame(frame)
+            wait_until(lambda: frame("Library"))
             mouse(202, 677, "click", "1")
             wait_until(lambda: showing("Clip"))
             mouse(745, 768, "click", "1")
@@ -588,14 +596,17 @@ class NativeWindowTests(unittest.TestCase):
 
     def test_clip_restores_marks_and_undo_after_changing_parts(self):
         use_media(self.media, self.desk.root, splits=(1,))
-        with clipper(self.desk, self.tmp_path) as (keys, frame, mouse, _):
+        with clipper(self.desk, self.tmp_path) as (keys, frame, mouse, showing):
             keys("Right", "Right", "i", "l", "o", "Right", "o")
             previous = wait_for_frame(frame)
             keys("ctrl+1")
+            wait_until(lambda: showing("Library"))
             mouse(1161, 94, "click", "1")
+            wait_until(lambda: showing("Library", action="Continue in Clip"))
             mouse(300, 274, "click", "1")
             wait_for_frame(frame, previous)
             keys("Right", "i", "ctrl+1")
+            wait_until(lambda: showing("Library"))
             mouse(300, 175, "click", "1")
             wait_for_frame(frame)
             keys("ctrl+z", "ctrl+Return")
@@ -849,7 +860,7 @@ class NativeWindowTests(unittest.TestCase):
         with clipper(self.desk, self.tmp_path, video=False) as (keys, pixel, mouse, showing):
             wait_until(lambda: pixel() == "blue")
             keys("a", "Down", "Return")
-            wait_until(lambda: pixel() == "blue" and showing("Studio"))
+            wait_until(lambda: showing("Studio") and pixel() == "blue")
             keys("Right", "i", "ctrl+1", "ctrl+q")
             wait_until(lambda: showing("Studio") and pixel() == "blue")
             mouse(1161, 605, "click", "1")
