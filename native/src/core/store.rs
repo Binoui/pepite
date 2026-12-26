@@ -167,10 +167,17 @@ impl Store {
         bail!("no such session")
     }
 
-    pub fn sessions(self: &Arc<Self>) -> Vec<StoreSession> {
+    pub(super) fn session_names(&self) -> Vec<String> {
         let Ok(entries) = fs::read_dir(&self.root) else { return Vec::new() };
-        let mut names: Vec<String> =
-            entries.filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok())).collect();
+        entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| valid_session_name(name))
+            .collect()
+    }
+
+    pub fn sessions(self: &Arc<Self>) -> Vec<StoreSession> {
+        let mut names = self.session_names();
         names.sort_by(|a, b| b.cmp(a));
         names.into_iter().filter_map(|name| self.get(&name).ok()).collect()
     }
