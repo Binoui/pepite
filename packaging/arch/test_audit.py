@@ -44,6 +44,13 @@ class NoticeTests(unittest.TestCase):
         (self.source / "src/render.wgsl").write_text(f"{shader}\nfn main() {{}}\n")
         self.assertCountEqual(notices(self.crate), ["crate terms", block, shader])
 
+    def test_rustdoc_credits_stay_separate_from_neighboring_comments(self):
+        (self.source / "LICENSE").write_text("crate terms")
+        module = "//! Adapted from a standard library module.\n//!\n//! Copyright 2014 Example"
+        item = "/// Vendored macro.\n/// Copyright 2015 Example\n/// Permission is hereby granted"
+        (self.source / "src/lib.rs").write_text(f"{module}\n// Unrelated note\n{item}\nfn example() {{}}\n")
+        self.assertCountEqual(notices(self.crate), ["crate terms", module, item])
+
     def test_gpui_shader_credits_have_their_own_mit_texts(self):
         (self.source / "LICENSE-APACHE").write_text("crate terms")
         crate = self.crate | dict(name="gpui_renderer_wgpu", version="0.3.0", license="Apache-2.0")

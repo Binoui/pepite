@@ -46,10 +46,13 @@ EXTRA_TEXTS = {
     ("gpui_renderer_wgpu", "0.3.0"): ("terminal.txt", "slug.txt"),
 }
 
-# Keep whole comment blocks, including the grant, conditions and disclaimer.
-# The reviewed digest pins the output. This is not a general license classifier.
-COMMENT = re.compile(r"^[ \t]*(?:/\*(?s:.*?)\*/|//(?![!/]).*(?:\n(?:[ \t]*\n)*[ \t]*//(?![!/]).*)*)", re.M)
-CREDIT = re.compile(r"^[ \t*/]*(?:copyright (?!notice\b|file\b)|permission (?:is hereby|to (?:use|copy))"
+# Keep whole grants and disclaimers. Group //, /// and //! lines separately
+# so adjacent Rust documentation stays out of an ordinary license header.
+COMMENT = re.compile(
+    r"^[ \t]*(?:/\*(?s:.*?)\*/|(?P<marker>//[!/]?)(?![!/]).*"
+    r"(?:\n(?:[ \t]*\n)*[ \t]*(?P=marker)(?![!/]).*)*)", re.M,
+)
+CREDIT = re.compile(r"^[ \t*/!]*(?:copyright (?!notice\b|file\b)|permission (?:is hereby|to (?:use|copy))"
                     r"|redistribution and use )", re.M | re.I)
 
 
@@ -59,7 +62,8 @@ def source_notices(source):
             continue
         data = path.read_text()
         if CREDIT.search(data):
-            for block in COMMENT.findall(data):
+            for match in COMMENT.finditer(data):
+                block = match.group()
                 if CREDIT.search(block):
                     yield block.strip()
 

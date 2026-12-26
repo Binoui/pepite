@@ -83,7 +83,9 @@ self_cell is Apache-2.0. Other texts may be included for attribution.
 
 - **Source files.** [The generator](../notices.py) includes top-level
   licenses, AUTHORS, COPYRIGHT and NOTICE files, and preserves copyright
-  and permission blocks in Rust and WGSL sources. Among them are the BSD
+  and permission blocks in Rust and WGSL sources. These include the Rustdoc
+  credits for the vendored cfg_if macro in cpubits and the standard library
+  barrier adapted in spin. Other examples include the BSD
   queue in futures-channel, libm's FreeBSD code, the original NeuQuant
   permission in color_quant, the IJG terms in image and the X11 keysym
   notices. GPUI credits [Windows Terminal](terminal.txt) and
