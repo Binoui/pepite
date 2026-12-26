@@ -31,6 +31,18 @@ recordings, and authentication tokens out of public issues.
 
 ## Test a change
 
+For quick checks of the core library, CLI and Rust integration tests, skip
+the desktop binary and its graphics dependencies. For example, from the
+repository root, run either the full core suite or one test target.
+
+```sh
+(cd native && cargo test --locked --no-default-features)
+(cd native && cargo test --locked --no-default-features --test export_timing)
+```
+
+These checks still need the media tools above. They omit the desktop unit
+tests and window suite. The default build includes both executables.
+
 Run the Rust test suite (including Lua 5.1 addon round-trip if `lua5.1` is installed) and the
 Xvfb GPUI window suite from the repository root:
 
