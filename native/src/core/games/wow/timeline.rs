@@ -442,17 +442,16 @@ pub struct BuiltTimeline {
 
 impl BuiltTimeline {
     pub(super) fn build<T: LogSource>(logs: &[&T], w: &Window) -> Self {
+        let mut built = Self::editor(logs, w, true);
+        built.boss_spans = build_fights(logs, w);
+        built
+    }
+
+    pub(super) fn editor<T: LogSource>(logs: &[&T], w: &Window, heat: bool) -> Self {
         let mut entries = Vec::new();
         let where_spans = build_location(logs, w, &mut entries);
-        let (heat_up, heat_down) = build_heat(logs, w);
-        Self {
-            where_spans,
-            boss_spans: build_fights(logs, w),
-            group_spans: Vec::new(),
-            heat_up,
-            heat_down,
-            moments: build_moments(logs, w, &entries),
-        }
+        let (heat_up, heat_down) = if heat { build_heat(logs, w) } else { Default::default() };
+        Self { where_spans, heat_up, heat_down, moments: build_moments(logs, w, &entries), ..Self::default() }
     }
 }
 
@@ -526,36 +525,46 @@ impl CombatLogs {
         keys
     }
 
+    fn with_logs<T>(&self, folder: &Path, w: &Window, f: impl FnOnce(&[&Log]) -> T) -> T {
+        let mut map = self.logs.lock().unwrap();
+        let keys = self.covering_keys(folder, w, &mut map);
+        let refs: Vec<&Log> = keys.iter().filter_map(|k| map.get(k)).collect();
+        f(&refs)
+    }
+
     pub fn find(&self, clock: Clock, dur: f64, query: &Query) -> Vec<FoundPlay> {
         let w = Window::new(clock, dur);
-        let folder = self.folder();
-        let mut map = self.logs.lock().unwrap();
-        let keys = self.covering_keys(&folder, &w, &mut map);
-        let refs: Vec<&Log> = keys.iter().filter_map(|k| map.get(k)).collect();
-        query.find(&refs, &w)
+        self.with_logs(&self.folder(), &w, |logs| query.find(logs, &w))
     }
 
     pub fn gameplay(&self, clock: Clock, dur: f64) -> Option<Map<String, Value>> {
         let w = Window::new(clock, dur);
         let folder = self.folder();
-        let data = {
-            let mut map = self.logs.lock().unwrap();
-            let keys = self.covering_keys(&folder, &w, &mut map);
-            let refs: Vec<&Log> = keys.iter().filter_map(|k| map.get(k)).collect();
-            build_gameplay(&refs, &w)
-        };
+        let data = self.with_logs(&folder, &w, |logs| build_gameplay(logs, &w));
         let parent = folder.parent().unwrap_or(&self.wow);
         enrich(parent, &w.clock, dur, data)
+    }
+
+    // The editor only displays named places, moments and optional heat.
+    // In particular, avoid scanning Client.log for every recording part.
+    pub(in crate::core::games) fn editor_timeline(
+        &self,
+        clock: Clock,
+        dur: f64,
+        heat: bool,
+    ) -> BuiltTimeline {
+        let w = Window::new(clock, dur);
+        self.with_logs(&self.folder(), &w, |logs| BuiltTimeline::editor(logs, &w, heat))
     }
 
     pub fn build(&self, clock: Clock, dur: f64) -> BuiltTimeline {
         let w = Window::new(clock, dur);
         let folder = self.folder();
-        let mut map = self.logs.lock().unwrap();
-        let keys = self.covering_keys(&folder, &w, &mut map);
-        let refs: Vec<&Log> = keys.iter().filter_map(|k| map.get(k)).collect();
-        let mut built = BuiltTimeline::build(&refs, &w);
-        built.group_spans = build_group(&refs, &w);
+        let mut built = self.with_logs(&folder, &w, |logs| {
+            let mut built = BuiltTimeline::build(logs, &w);
+            built.group_spans = build_group(logs, &w);
+            built
+        });
         for (a, b) in read_loading(&folder, local_year(w.t0)) {
             if let Some((ca, cb)) = w.clip(a, b) {
                 let mut m = Map::new();
@@ -590,4 +599,75 @@ fn read_loading(folder: &Path, year: i32) -> Vec<(f64, f64)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn editor_keeps_moments_and_places_without_full_timeline_lanes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let logs = CombatLogs::new(tmp.path().to_owned());
+        let folder = logs.folder();
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            folder.join("Client.log"),
+            "01/15 20:00:02.000 Loading Screen Enable\n01/15 20:00:04.000 Loading Screen Disable\n",
+        )
+        .unwrap();
+        let file = folder.join("WoWCombatLog-011524_200000.txt");
+        fs::write(
+            &file,
+            concat!(
+                "01/15/2024 20:00:01.000  ZONE_CHANGE,489,\"Warsong Gulch\",0\n",
+                "01/15/2024 20:00:03.000  ENCOUNTER_START,1,\"Guardian\",0\n",
+                "01/15/2024 20:00:08.000  ENCOUNTER_END,1,\"Guardian\",0,0,1\n",
+            ),
+        )
+        .unwrap();
+        let clock = Clock::simple(local_ymdhms_to_epoch(2024, 1, 15, 20, 0, 0).unwrap());
+        let full = logs.build(clock.clone(), 10.0);
+        let editor = logs.editor_timeline(clock.clone(), 10.0, true);
+        let summary = logs.editor_timeline(clock, 10.0, false);
+        assert_eq!(full.boss_spans.len(), 1);
+        assert_eq!(full.where_spans[1]["kind"], "loading");
+        assert_eq!(editor.where_spans, full.where_spans[..1]);
+        assert_eq!(editor.where_spans, summary.where_spans);
+        assert!(editor.boss_spans.is_empty());
+        assert!(editor.moments.iter().any(|m| m["kind"] == "boss"));
+        assert_eq!(editor.moments, full.moments);
+        assert_eq!(editor.moments, summary.moments);
+        assert_eq!(editor.heat_up, full.heat_up);
+        assert_eq!(editor.heat_down.len(), 11);
+        assert!(summary.heat_up.is_empty() && summary.heat_down.is_empty());
+    }
+
+    #[test]
+    fn incremental_log_resumes_after_partial_lines_and_detects_rewrites() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        let mut log = Log::new(Some(file.path().to_owned()));
+        writeln!(file, "01/15/2024 20:00:01.000  ZONE_CHANGE,1,A").unwrap();
+        write!(file, "01/15/2024 20:00:02.000  ZONE_CHANGE,1,").unwrap();
+        log.update();
+        assert_eq!(log.zones.len(), 1);
+        writeln!(file, "B").unwrap();
+        log.update();
+        assert_eq!(log.zones.len(), 2);
+        assert_eq!(log.zones[1].2, "B");
+
+        fs::write(
+            file.path(),
+            concat!(
+                "01/15/2024 20:00:01.000  ZONE_CHANGE,1,C\n",
+                "01/15/2024 20:00:02.000  ZONE_CHANGE,1,D\n",
+                "01/15/2024 20:00:03.000  ZONE_CHANGE,1,E\n"
+            ),
+        )
+        .unwrap();
+        log.update();
+        assert_eq!(log.zones.len(), 3);
+        assert_eq!(log.zones[0].2, "C");
+    }
 }

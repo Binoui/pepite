@@ -97,10 +97,10 @@ impl Timelines {
         Self { game_id: String::new(), wow_logs: None, summaries: Mutex::new(HashMap::new()) }
     }
 
-    fn build_raw(&self, session: &Session, clock: Clock, dur: f64) -> RawBuild {
+    fn build_raw(&self, session: &Session, clock: Clock, dur: f64, heat: bool) -> RawBuild {
         if let Session::Import(imp) = session {
             if let Some(pair) = &imp.pair {
-                let built = pair.build(clock.wall(0.0), dur);
+                let built = pair.editor_timeline(clock.wall(0.0), dur, heat);
                 return RawBuild {
                     places_spans: built.where_spans,
                     heat_up: built.heat_up,
@@ -117,7 +117,7 @@ impl Timelines {
         }
 
         if let Some(logs) = &self.wow_logs {
-            let built = logs.build(clock, dur);
+            let built = logs.editor_timeline(clock, dur, heat);
             return RawBuild {
                 places_spans: built.where_spans,
                 heat_up: built.heat_up,
@@ -191,7 +191,7 @@ impl Timelines {
     }
 
     pub fn of_part(&self, session: &Session, part: &Part) -> PartTimeline {
-        let built = self.build_raw(session, session.clock(Some(part)), part.duration);
+        let built = self.build_raw(session, session.clock(Some(part)), part.duration, true);
 
         let moments = built
             .moments
@@ -238,7 +238,7 @@ impl Timelines {
                 continue;
             }
             let clock = session.clock(Some(&part));
-            let built = self.build_raw(session, clock.clone(), part.duration);
+            let built = self.build_raw(session, clock.clone(), part.duration, false);
             for mut event in built.moments {
                 if let Some(mt) = event.get("t").and_then(Value::as_f64)
                     && let Some(t) = event_time(clock.session(mt), a, b)
@@ -278,7 +278,7 @@ impl Timelines {
         {
             return summary.clone();
         }
-        let built = self.build_raw(session, session.clock(Some(part)), part.duration);
+        let built = self.build_raw(session, session.clock(Some(part)), part.duration, false);
         let out =
             PartSummary { places: self.places(&built.places_spans), counts: self.counts(&built.moments) };
         if let Ok(mut cache) = self.summaries.lock() {

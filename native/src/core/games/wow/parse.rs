@@ -158,6 +158,10 @@ impl Log {
         &self.track.evidence
     }
 
+    pub(super) fn take_evidence(&mut self) -> Evidence {
+        std::mem::take(&mut self.track.evidence)
+    }
+
     fn reset(&mut self) {
         let path = self.path.clone();
         *self = Self::new(path);
@@ -208,9 +212,9 @@ impl Log {
             if n == 0 || !buf.ends_with(b"\n") {
                 break;
             }
-            self.last_line = buf.clone();
             self.pos += n as u64;
             self.feed(&buf);
+            std::mem::swap(&mut self.last_line, &mut buf);
         }
         if fs::metadata(&path).is_ok_and(|m| {
             let after = file_id(&m);
