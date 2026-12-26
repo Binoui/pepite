@@ -14,3 +14,14 @@ env -u WAYLAND_DISPLAY xvfb-run -n 200 -a -s "-screen 0 1440x900x24" <command>
 Keep `-n` before `-a`. The other order can join a display that another process uses.
 
 In Python tests, use `xvfb()` from `packaging/arch/smoke.py`.
+
+## Rust checks
+
+For core and CLI iteration, run `cargo test --locked --no-default-features`
+in `native/`. Add `--test <target>` for one integration suite. This skips
+GPUI and the desktop binary. Use the default features for desktop changes
+and the full checks in CONTRIBUTING.md before release.
+
+Coordinate agents sharing a Cargo target directory. Run one build at a
+time and reuse its binaries for window tests. Let one agent run the
+combined suite after the edits land.
