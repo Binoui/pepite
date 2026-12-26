@@ -21,23 +21,27 @@ options=('!debug' '!buildflags')
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('@SHA256@')
 
+# Both phases resolve a relative Cargo target directory from native/.
+_target_dir="${CARGO_TARGET_DIR:-target}"
+
 build() {
     cd "$srcdir/$pkgname-$pkgver/native"
-    cargo build --release --locked --target-dir "${CARGO_TARGET_DIR:-target}"
+    cargo build --release --locked --target-dir "$_target_dir"
 }
 
 package() {
-    cd "$srcdir/$pkgname-$pkgver"
-    local target="${CARGO_TARGET_DIR:-$PWD/native/target}/release"
-    install -Dm755 "$target/pepite" "$pkgdir/usr/bin/pepite"
-    install -Dm755 "$target/pepite-desktop" "$pkgdir/usr/bin/pepite-desktop"
+    cd "$srcdir/$pkgname-$pkgver/native"
+    install -Dm755 "$_target_dir/release/pepite" "$pkgdir/usr/bin/pepite"
+    install -Dm755 "$_target_dir/release/pepite-desktop" "$pkgdir/usr/bin/pepite-desktop"
+    local sysroot
+    sysroot=$(rustc --print sysroot)
+
+    cd ..
     install -Dm644 packaging/arch/pepite-desktop.desktop "$pkgdir/usr/share/applications/pepite-desktop.desktop"
     install -Dm644 packaging/arch/pepite-desktop.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/pepite-desktop.svg"
 
     local licenses="$pkgdir/usr/share/licenses/$pkgname"
     install -Dm644 LICENSE "$licenses/LICENSE"
-    local sysroot
-    sysroot=$(cd native && rustc --print sysroot)
     install -m644 "$sysroot/share/doc/rust/COPYRIGHT-library.html" "$licenses/"
     /usr/bin/python packaging/arch/notices.py > "$licenses/THIRD_PARTY.txt"
     (cd "$licenses" && sha256sum --strict --check "$srcdir/$pkgname-$pkgver/packaging/arch/licenses/SHA256SUMS")

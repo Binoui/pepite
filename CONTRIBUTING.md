@@ -78,11 +78,13 @@ when changing dependencies or preparing a release. Run the regression tests
 with `python -m unittest discover -s packaging/arch`.
 
 Build the package in a separate directory to keep the original bundle clean.
+CI uses an absolute Cargo target directory. This check uses a relative path
+to verify that both recipe phases find the executables under `native/target`.
 
 ```sh
 local_build=$(mktemp -d)
 cp dist/arch/PKGBUILD dist/arch/pepite-*.tar.gz "$local_build/"
-(cd "$local_build" && PKGDEST="$PWD" makepkg --nosign)
+(cd "$local_build" && CARGO_TARGET_DIR=target PKGDEST="$PWD" makepkg --nosign)
 mkdir "$local_build/unpacked"
 bsdtar -xf "$local_build"/pepite-*.pkg.tar.zst -C "$local_build/unpacked"
 python packaging/arch/audit.py "$local_build/unpacked"
