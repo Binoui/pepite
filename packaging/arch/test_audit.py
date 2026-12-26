@@ -51,6 +51,14 @@ class NoticeTests(unittest.TestCase):
         (self.source / "src/lib.rs").write_text(f"{module}\n// Unrelated note\n{item}\nfn example() {{}}\n")
         self.assertCountEqual(notices(self.crate), ["crate terms", module, item])
 
+    def test_credit_keywords_alone_and_unicode_case_matching(self):
+        (self.source / "LICENSE").write_text("crate terms")
+        credits = ["// COPYRIGHT 2026 Example", "// PeRmiSSion to copy", "// REDISTRIBUTION AND USE permitted",
+                   "// Perm\u0131ssion is hereby granted"]
+        for i, credit in enumerate(credits):
+            (self.source / f"src/mod{i}.rs").write_text(credit)
+        self.assertCountEqual(notices(self.crate), ["crate terms", *credits])
+
     def test_gpui_shader_credits_have_their_own_mit_texts(self):
         (self.source / "LICENSE-APACHE").write_text("crate terms")
         crate = self.crate | dict(name="gpui_renderer_wgpu", version="0.3.0", license="Apache-2.0")

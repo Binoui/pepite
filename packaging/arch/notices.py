@@ -61,6 +61,12 @@ def source_notices(source):
         if path.suffix not in {".rs", ".wgsl"} or not path.is_file():
             continue
         data = path.read_text()
+        # Most files contain no credit keywords. Use fast literal searches
+        # on ASCII only, preserving re.IGNORECASE's Unicode matching rules.
+        if data.isascii():
+            lower = data.lower()
+            if "copyright " not in lower and "permission " not in lower and "redistribution " not in lower:
+                continue
         if CREDIT.search(data):
             for match in COMMENT.finditer(data):
                 block = match.group()
