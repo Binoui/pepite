@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Copy dependency artifacts into a fresh worktree without sharing writable build output.
+set -euo pipefail
+
+if [[ $# != 2 || ! $2 =~ ^(debug|release)$ ]]; then
+    echo "Usage: $0 /path/to/trusted/native/target debug|release" >&2
+    exit 2
+fi
+source_dir=$(realpath -e -- "$1/$2")
+target=$(dirname -- "$(realpath -- "$0")")/target
+if [[ -e $target/$2 || -L $target/$2 ]]; then
+    echo "Already have $target/$2" >&2
+    exit 1
+fi
+
+# The pinned Cargo keeps each package's fingerprints and outputs together.
+# Fail closed on other layouts. Never copy Pépite itself, even from the same commit.
+if [[ ! -d $source_dir/build/pepite-desktop || ! -f $source_dir/.cargo-build-lock ]]; then
+    echo "Expected a Pépite build from the pinned toolchain in $source_dir" >&2
+    exit 1
+fi
+exec 9< "$source_dir/.cargo-build-lock"
+flock -sn 9 || { echo "Busy build in $source_dir" >&2; exit 1; }
+
+mkdir -p -- "$target"
+temp=$(mktemp -d "$target/.seed.XXXXXXXX")
+trap 'rm -rf -- "$temp"' EXIT
+mkdir "$temp/build"
+find "$source_dir/build" -mindepth 1 -maxdepth 1 -type d ! -name pepite-desktop \
+    -exec cp -a --reflink=always -t "$temp/build" -- {} +
+mv -T --no-clobber "$temp" "$target/$2"
+test ! -d "$temp"

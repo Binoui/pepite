@@ -1,5 +1,13 @@
 # Agent instructions
 
+## Reuse a desktop build in a fresh worktree
+
+On Linux with reflink support, run `native/seed-target /path/to/trusted/native/target release`
+before the first release build in a new checkout. Use `debug` for dev builds. Pick an idle
+build on the same filesystem with the same toolchain and system libraries. The helper
+copies dependency artifacts only. Run Cargo as usual in `native/` to build this checkout.
+If seeding is unavailable, use Cargo directly. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Never start Xvfb with `-displayfd`
 
 Also avoid `xvfb-run -d`, which passes that flag. It skips the X lock files. On a Wayland desktop it can
