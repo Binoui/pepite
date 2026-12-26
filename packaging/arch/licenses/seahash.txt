@@ -1,10 +1,14 @@
 SeaHash 4.1.0
 https://static.crates.io/crates/seahash/seahash-4.1.0.crate
 
-The published crate declares MIT and includes no separate license file.
-Authors listed in Cargo.toml.orig
-    ticki <ticki@users.noreply.github.com>
-    Tom Almeida <tom@tommoa.me>
+The published crate and upstream Cargo.toml identify the same authors and
+declare MIT. Neither includes a standalone license or copyright notice.
+https://gitlab.redox-os.org/redox-os/seahash/-/blob/94b632aeac099031c373599313d5b5f0acbbaec0/Cargo.toml
+
+Copyright attribution from Debian's rust-seahash 4.1.0-1 (Files: *)
+https://sources.debian.org/data/main/r/rust-seahash/4.1.0-1/debian/copyright
+    Copyright 2019-2021 ticki <ticki@users.noreply.github.com>
+    Copyright 2019-2021 Tom Almeida <tom@tommoa.me>
 
 MIT terms reproduced from https://spdx.org/licenses/MIT.txt
 

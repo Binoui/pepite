@@ -1,27 +1,34 @@
 # Pépite on Arch Linux x86_64
 
-One package installs the native Rust CLI (`pepite`), GPUI desktop app (`pepite-desktop`)
-and a **Pépite** application menu entry.
+Pépite releases are **source-only**. The Arch bundle includes a `PKGBUILD` to
+build the native Rust CLI (`pepite`), GPUI desktop app (`pepite-desktop`) and a
+**Pépite** application menu entry on your machine.
 Use an up-to-date Arch system. The desktop editor needs X11 or Wayland and
 a working Vulkan driver for your GPU. Background recording is optional and requires separate setup.
 
-## Install
+## Build and install
 
-Use a bundle from a trusted build. These local packages are unsigned.
-The checksums detect damaged files. They cannot verify who built the package.
-Extract the bundle into its own folder and run these commands inside it.
+Extract the `pepite-arch-source` bundle from a trusted build into a fresh
+folder. Run these commands there. GitHub's automatic “Source code” downloads
+only contain the repository. For those, follow **Build from source** in README.md.
 
 ```sh
 sha256sum --strict --check SHA256SUMS
 cat COMMIT DEPENDENCIES.txt
+less PKGBUILD
 ```
 
-Continue only if every file passes and the commit matches the build you chose.
-Keep the bundle for rollback. Update Arch and install the single package in this folder.
+Continue only if every file passes, the commit matches the build you chose
+and you trust the recipe. Checksums detect corruption but cannot authenticate
+the publisher. Keep a copy of the original bundle for rollback.
+
+Update Arch, then run `makepkg` as a regular user. It asks for permission
+to install missing dependencies and the finished package. Rustup and Cargo
+need network access to download the pinned compiler and locked crates.
 
 ```sh
-sudo pacman -Syu
-sudo pacman -U ./pepite-*.pkg.tar.zst
+sudo pacman -Syu --needed base-devel rustup
+makepkg --syncdeps --install
 type -a pepite pepite-desktop
 ```
 
@@ -76,8 +83,9 @@ Check the bundle's `COMMIT` before choosing a rollback package.
 - To upgrade, repeat the install steps from a newer bundle.
 - **Before rolling back**, move unrelated files and folders out of the recording folder.
   Earlier recorders can delete timestamped MP4s and directories on startup or during rotation.
-  Verify the previous bundle and run
-  `sudo pacman -U ./pepite-*.pkg.tar.zst` in that folder. Confirm the downgrade.
+  Rebuild from the previous verified source bundle, or use
+  `sudo pacman -U ./pepite-*.pkg.tar.zst` in a folder containing just the
+  trusted package you built earlier. Confirm the downgrade.
 - To remove Pépite, remove any autostart entries or key bindings you added
   and run `sudo pacman -R pepite`.
 
@@ -96,13 +104,12 @@ before moving that file out of the recording folder.
 Arch updates to shared libraries can require a new build of Pépite.
 Use a matching build or rebuild from source if an older package no longer runs.
 
-## Package contents
+## Source and notices
 
 `COMMIT` identifies the source archive. `PKGBUILD` checks that archive before
 building. See CONTRIBUTING.md inside the source for build requirements.
 `DEPENDENCIES.txt` lists runtime, optional and build dependencies.
-`DISTRIBUTION.txt` records the packaged files, Rust crate versions and license
-declarations, linked libraries and the builder's mpv and FFmpeg configurations.
-Your system packages may have changed since that build.
-Find the MIT license and Rust dependency notices in
-`/usr/share/licenses/pepite/` after installation.
+`LICENSE`, `THIRD_PARTY.txt` and `COPYRIGHT-library.html` cover Pépite's MIT
+license, crate notices and Rust standard library credits. The local package
+installs copies under `/usr/share/licenses/pepite/`. Keep compiled packages
+local while [binary distribution is under review](https://github.com/Binoui/pepite/issues/11).

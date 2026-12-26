@@ -222,14 +222,20 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False, binary=N
                 )
                 return dominant(rgb)
 
-            def showing(tab):
+            def showing(tab, *, action=None):
                 title = subprocess.check_output(["xdotool", "getwindowname", window], env=env, timeout=5)
-                return title.strip().endswith(tab.encode())
-
-            def match_ready():
-                # The first row shows a gold Match action once both the log and paused frame are ready.
+                if not title.strip().endswith(tab.encode()):
+                    return False
+                if action is None:
+                    return True
+                # These actions turn gold when their result or video frame is ready.
+                crop = {
+                    "Match": "80x26+1060+69",
+                    "Open in Clip": "125x54+1080+308",
+                    "Export clip": "95x24+1105+756",
+                }[action]
                 rgb = subprocess.check_output(
-                    ["magick", "import", "-window", window, "-crop", "80x26+1060+69",
+                    ["magick", "import", "-window", window, "-crop", crop,
                      "-depth", "8", "rgb:-"], env=env, timeout=5,
                 )
                 return any(r > 210 and g > 155 and b < 130 for r, g, b in zip(rgb[::3], rgb[1::3], rgb[2::3]))
@@ -252,7 +258,7 @@ def clipper(desk: DeskEnv, tmp_path: Path, *, video=True, picker=False, binary=N
                 ).returncode == 1)
                 subprocess.run(["xdotool", "windowfocus", window], env=env, check=True)
                 if wait_for_match:
-                    wait_until(match_ready)
+                    wait_until(lambda: showing("Clip", action="Match"))
 
             if video:
                 keys("ctrl+2")
@@ -878,21 +884,25 @@ class NativeWindowTests(unittest.TestCase):
             self.assertEqual(updated["sequence"][-1]["file"], red)
 
     def test_native_finder_opens_editable_cut_and_exports(self):
-        use_media(self.media, self.desk.root)
+        session = use_media(self.media, self.desk.root)
         (CombatLog(self.desk.logs, T0 - 5)
          .zone(T0, 529, "Arathi Basin")
          .kill(T0 + 10, foe("Vexen"))
          .kill(T0 + 14, foe("Kaelen"))
          .write())
+        # Hold the first library scan at the split list until the user has opened Finder.
+        splits = session / "splits"
+        os.mkfifo(splits)
         with clipper(self.desk, self.tmp_path, video=False) as (keys, _, _, showing):
-            keys("ctrl+shift+f", "a", "r", "a", "t", "h", "i", "Tab", "k", "a", "e", "l", "e", "n", "Return")
-            time.sleep(0.8)
+            with splits.open("r+b", buffering=0):
+                keys("ctrl+shift+f", "a", "r", "a", "t", "h", "i")
+                splits.unlink()
+            keys("Tab", "k", "a", "e", "l", "e", "n", "Return")
+            wait_for("the first Finder result", lambda: showing("Library", action="Open in Clip"))
             keys("Return")
-            wait_until(lambda: showing("Clip"))
-            time.sleep(0.8)
+            wait_for("an exportable Finder cut", lambda: showing("Clip", action="Export clip"))
             keys("ctrl+Return")
-            wait_until(lambda: inbox_metadata(self.desk))
-        [sidecar] = inbox_metadata(self.desk)
+            [sidecar] = wait_for("the Finder export", lambda: inbox_metadata(self.desk))
         meta = json.loads(sidecar.read_text())
         self.assertEqual([e["who"] for e in meta["events"]], ["Vexen", "Kaelen"])
         self.assertApprox(meta["start"], 0)
