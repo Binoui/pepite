@@ -19,6 +19,24 @@ The sample uses temporary folders so you can leave your usual recorder running.
 
 Closing the window removes the temporary recording and log.
 
+## Reuse compiled dependencies across worktrees
+
+On Linux, a new worktree can start with the dependencies from an idle, trusted
+build on the same machine. Run this from the new worktree before its first build.
+Use the same pinned toolchain and system libraries in both checkouts.
+
+```sh
+native/seed-target /path/to/other/pepite/native/target release
+(cd native && cargo build --release --locked)
+```
+
+Choose `debug` for a dev build. The helper uses GNU `cp --reflink=always` and
+`flock`, so both checkouts must be on the same filesystem with copy-on-write
+support. Each worktree keeps its own writable target directory and builds
+Pépite from its own sources. Use the default Cargo directories. If the source
+is busy, the destination already exists or reflinks are unavailable, skip
+the helper and build normally. Use a clean build for release verification.
+
 ## Report a bug
 
 [Open a bug report](https://github.com/Binoui/pepite/issues/new?template=bug_report.md).
